@@ -508,7 +508,7 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
         setGeneQuery(genes.join(", "));
       } else if (targetTab === "violin") {
         const payload = await getJson(
-          `/api/violin?genes=${encodeURIComponent(genes.join(","))}&group_by=${encodeURIComponent(clusterColumn)}&${params.toString()}`,
+          `/api/violin?genes=${encodeURIComponent(genes.join(","))}&group_by=${encodeURIComponent(clusterColumn)}&max_points_per_group=1200&${params.toString()}`,
         );
         setViolinResult(payload);
         setGeneQuery(payload.genes.join(", "));
@@ -879,7 +879,6 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
           text.push(`${gene}<br>${displayColumnName(clusterColumn)}: ${displayGroupValue(row.group, datasetId, clusterColumn)}<br>Expression: ${expressionValue.toFixed(3)}<br>Cells: ${row.count.toLocaleString()}<br>Sampled: ${row.sampled_count.toLocaleString()}`);
         });
       });
-      const traceMaxExpression = Math.max(...y, 0);
       return {
         type: "violin",
         name: gene,
@@ -887,13 +886,14 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
         y,
         text,
         hoverinfo: "text",
-        points: false,
-        box: { visible: true, width: 0.18 },
-        meanline: { visible: true },
-        spanmode: "manual",
-        span: [0, traceMaxExpression > 0 ? traceMaxExpression : 1],
+        points: "outliers",
+        jitter: 0.32,
+        pointpos: 0,
+        marker: { size: 2.5, opacity: 0.38, color: palette[index % palette.length] },
+        meanline: { visible: true, color: "#0f172a", width: 1.5 },
+        spanmode: "hard",
         scalemode: "width",
-        bandwidth: 0.25,
+        bandwidth: 0.18,
         line: { color: "#334155", width: 1.1 },
         fillcolor: palette[index % palette.length],
         opacity: violinResult.genes.length > 1 ? 0.78 : 0.86,
@@ -1443,7 +1443,7 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
                 <strong>{violinResult.groups.length}</strong>
                 <span>{displayColumnName(clusterColumn)}</span>
               </div>
-              <p>Violin width shows sampled {expressionLabel.toLowerCase()} per cell. The box marks the interquartile range and the center line marks the mean. {expressionDescription}</p>
+              <p>Violin width shows sampled {expressionLabel.toLowerCase()} per cell. The horizontal line marks the mean; points show positive cells outside the central distribution. {expressionDescription}</p>
               <div className="legend-gene-list">
                 {violinResult.genes.map((gene) => (
                   <span key={gene}>{gene}</span>
