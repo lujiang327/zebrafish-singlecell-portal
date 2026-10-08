@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import threading
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -12,11 +15,15 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from scipy import sparse
+from pydantic import BaseModel
+from uuid import UUID
 
 try:
     from backend.datasets import DATASETS, DEFAULT_DATASET_ID, dataset_for, public_dataset
+    from backend.visits import configured_store, reporter
 except ModuleNotFoundError:
     from datasets import DATASETS, DEFAULT_DATASET_ID, dataset_for, public_dataset
+    from visits import configured_store, reporter
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +34,26 @@ EXPRESSION_CACHE_NAME = "expression.h5ad"
 cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 allow_all_origins = cors_origins == ["*"]
 
-app = FastAPI(title="Zebrafish Single-Cell Portal API")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.visits = None
+    stop = threading.Event()
+    worker = None
+    if os.getenv("VISIT_TRACKING_ENABLED", "true").lower() == "true":
+        app.state.visits = configured_store()
+        titles = {item.get("study_id", "zebrafish-singlecell"): item.get("study_title", "Zebrafish Single-Cell Portal") for item in DATASETS}
+        titles["study-list"] = "Study list"
+        worker = threading.Thread(target=reporter, args=(app.state.visits, stop, titles), daemon=True)
+        worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        if worker:
+            await asyncio.to_thread(worker.join, 15)
+
+
+app = FastAPI(title="Zebrafish Single-Cell Portal API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,
@@ -182,6 +208,21 @@ def _column_counts(df: pd.DataFrame, column: str) -> list[dict[str, Any]]:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+class PageView(BaseModel):
+    page: str
+    visitor_id: UUID
+    event_id: UUID
+
+
+@app.post("/api/views", status_code=204)
+def record_page_view(view: PageView):
+    allowed = {item.get("study_id", "zebrafish-singlecell") for item in DATASETS} | {"study-list"}
+    if view.page not in allowed:
+        raise HTTPException(status_code=422, detail="Unknown study page")
+    if app.state.visits is not None:
+        app.state.visits.record(view.page, str(view.visitor_id), str(view.event_id))
 
 
 @app.get("/api/study")

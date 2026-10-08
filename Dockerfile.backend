@@ -16,7 +16,7 @@ RUN pip install --upgrade pip \
     && pip install --retries 10 --timeout 120 -r /tmp/requirements.txt
 
 COPY backend ./backend
-RUN mkdir -p /app/data/processed     && chown -R app:app /app
+RUN mkdir -p /app/data/processed /app/data/analytics && chown -R app:app /app
 
 USER app
 EXPOSE 8000

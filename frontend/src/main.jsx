@@ -1521,11 +1521,42 @@ function App() {
   const legacyExplorerUrl =
     pathname === "" && (query.has("tab") || query.has("genes") || query.has("gene") || query.has("annotation"));
 
+  const page = requestedStudy?.id ?? (legacyExplorerUrl ? STUDIES[0].id : "study-list");
+  useEffect(() => {
+    // Query changes (genes, filters, plot tabs) are not new page views.
+    if (pathname !== "" && !requestedStudy) return;
+    let visitorId;
+    try {
+      visitorId = localStorage.getItem("portal-visitor-id");
+      if (!visitorId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(visitorId)) {
+        visitorId = newVisitorId();
+        localStorage.setItem("portal-visitor-id", visitorId);
+      }
+    } catch {
+      visitorId = newVisitorId();
+    }
+    fetch(`${API_BASE}/api/views`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ page, visitor_id: visitorId, event_id: newVisitorId() }),
+      keepalive: true,
+    }).catch(() => {});
+  }, [page]);
+
   if (requestedStudy || legacyExplorerUrl) {
     return <StudyExplorer studyConfig={requestedStudy ?? STUDIES[0]} />;
   }
 
   return <StudyListPage studies={STUDIES} />;
+}
+
+function newVisitorId() {
+  // crypto.randomUUID is unavailable on the portal's plain-HTTP LAN URL.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 createRoot(document.getElementById("root")).render(<App />);

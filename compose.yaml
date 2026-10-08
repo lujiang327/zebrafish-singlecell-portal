@@ -9,6 +9,11 @@ services:
     environment:
       H5AD_PATH: /app/annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,http://127.0.0.1}
+      VISIT_TRACKING_ENABLED: ${VISIT_TRACKING_ENABLED:-true}
+      VISIT_DB_PATH: /app/data/analytics/visits.sqlite3
+      VISIT_TIMEZONE: ${VISIT_TIMEZONE:-America/Detroit}
+      NTFY_TOPIC_URL: ${NTFY_TOPIC_URL-https://ntfy.sh/lutest}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
     volumes:
       - ${H5AD_PATH:-./annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad}:/app/annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad:ro,Z
       - ${AC_H5AD_PATH:-./AC_subtypes_reproduced.h5ad}:/app/AC_subtypes_reproduced.h5ad:ro,Z
@@ -16,6 +21,7 @@ services:
       - ${RGC_H5AD_PATH:-./corrected_RGC_annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad}:/app/corrected_RGC_annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad:ro,Z
       - ${NEUROG2_H5AD_PATH:-./neurog2_web_visualization.h5ad}:/app/neurog2_web_visualization.h5ad:ro,Z
       - ./data/processed:/app/data/processed:ro,Z
+      - analytics:/app/data/analytics
     expose:
       - "8000"
     healthcheck:
@@ -59,3 +65,6 @@ services:
       - ${NEUROG2_H5AD_PATH:-./neurog2_web_visualization.h5ad}:/app/neurog2_web_visualization.h5ad:ro,Z
       - ./data/processed:/app/data/processed:Z
     command: ["python", "backend/preprocess.py", "--all", "--expression-cache"]
+
+volumes:
+  analytics:

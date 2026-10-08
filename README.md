@@ -164,7 +164,66 @@ By default, the site is published on:
 http://SERVER_IP:8080
 ```
 
+### Redeploy After `git pull`
+
+From the project root on the Linux server, run:
+
+```bash
+git pull --ff-only
+./deploy/redeploy.sh --no-pull
+```
+
+The redeployment script rebuilds the frontend and backend images, backs up the current processed data, stops the existing containers, preprocesses every registered dataset, starts the complete Docker Compose stack, and verifies the health endpoint.
+
+If the script is not executable, run this once:
+
+```bash
+chmod +x deploy/redeploy.sh
+```
+
+Alternatively, let the script perform the Git pull as part of the deployment:
+
+```bash
+./deploy/redeploy.sh
+```
+
 Set `PORT=80` in `.env` if you want to serve on normal HTTP port 80. See [deploy/README-rhel.md](deploy/README-rhel.md) for RHEL 8.10 prerequisites, firewall commands, SELinux notes, and update instructions.
+
+## Daily Website Views And Notifications
+
+The portal records page views and daily unique browser visitors for the study list and each study. Opening or reloading a page counts as a view; changing genes, filters, datasets, or plot tabs within that study does not add another view. Website visitors are deduplicated across study pages for each day. A browser ID stored in local storage estimates visitors, not individual people; clearing browser storage or using another device counts as a new visitor. Browsers blocking JavaScript or tracking requests are not counted.
+
+Counts are stored in SQLite in the Docker `analytics` volume, independent of processed single-cell data. The server stores daily hashed browser IDs, not raw browser IDs, IP addresses, gene searches, or full URLs. Records are retained for 90 days. Normal redeployment preserves the volume; `docker compose down -v` deletes the analytics history.
+
+Production defaults send a summary to `https://ntfy.sh/lutest` shortly after midnight in `America/Detroit` for the **previous day**, only when that day has at least one view. Subscribe to the `lutest` topic in your ntfy app or at <https://ntfy.sh/lutest>. Reports include total website visitors/views and visitors/views for each visited study. Failed notifications retry every minute, and missed days are reported on restart within the retention period. After successful delivery, the day is marked as sent. A crash between delivery and saving that status can cause a duplicate report.
+
+Add or override these settings in the server's `.env` (existing `.env` files are not overwritten):
+
+```dotenv
+VISIT_TRACKING_ENABLED=true
+VISIT_TIMEZONE=America/Detroit
+NTFY_TOPIC_URL=https://ntfy.sh/lutest
+NTFY_TOKEN=
+```
+
+The `lutest` topic is public unless protected with ntfy access controls. Only aggregate counts and study titles are published. Set `NTFY_TOKEN` for an authenticated topic, or set `NTFY_TOPIC_URL=` to disable notifications while retaining counts. Local development records counts but does not send notifications unless `NTFY_TOPIC_URL` is explicitly set in the backend environment.
+
+After pulling these changes, rebuild and restart the containers:
+
+```bash
+docker compose up -d --build --remove-orphans
+docker compose logs --tail=100 backend
+```
+
+This feature does not require rerunning H5AD preprocessing. Outbound HTTPS access to `ntfy.sh` must be available from the backend container. To read a day's counts without an admin page or sending a notification:
+
+```bash
+docker compose exec backend python -m backend.visits --date 2026-10-08
+# Omit --date to view today's counts.
+docker compose exec backend python -m backend.visits
+```
+
+Counts describe client-reported visits and are not an audited measure of human traffic.
 
 ## API
 
