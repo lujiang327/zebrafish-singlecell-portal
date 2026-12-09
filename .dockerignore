@@ -28,3 +28,4 @@ data/processed/*.csv
 # Docker/deployment local state
 .env.local
 data/analytics/
+data/public-multiome/

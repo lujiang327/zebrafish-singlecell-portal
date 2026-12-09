@@ -14,6 +14,7 @@ services:
       VISIT_TIMEZONE: ${VISIT_TIMEZONE:-America/Detroit}
       NTFY_TOPIC_URL: ${NTFY_TOPIC_URL-https://ntfy.sh/lutest}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
+      MULTIOME_PUBLIC: "${MULTIOME_PUBLIC:-false}"
     volumes:
       - ${H5AD_PATH:-./annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad}:/app/annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad:ro,Z
       - ${AC_H5AD_PATH:-./AC_subtypes_reproduced.h5ad}:/app/AC_subtypes_reproduced.h5ad:ro,Z
@@ -21,6 +22,7 @@ services:
       - ${RGC_H5AD_PATH:-./corrected_RGC_annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad}:/app/corrected_RGC_annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad:ro,Z
       - ${NEUROG2_H5AD_PATH:-./neurog2_web_visualization.h5ad}:/app/neurog2_web_visualization.h5ad:ro,Z
       - ./data/processed:/app/data/processed:ro,Z
+      - ./data/public-multiome:/app/data/public-multiome:ro,Z
       - analytics:/app/data/analytics
     expose:
       - "8000"
@@ -38,6 +40,7 @@ services:
       network: host
       args:
         VITE_API_BASE: ""
+        VITE_MULTIOME_PUBLIC: "${MULTIOME_PUBLIC:-false}"
     image: zebrafish-singlecell-portal-frontend:latest
     restart: unless-stopped
     depends_on:

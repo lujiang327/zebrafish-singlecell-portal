@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import Plotly from "plotly.js-dist-min";
-import { ArrowLeft, Download, Dna, Eye, EyeOff, Loader2, RefreshCcw, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, Download, Dna, Eye, EyeOff, Loader2, RefreshCcw, Search } from "lucide-react";
+import MultiomePreview from "./MultiomePreview";
 import "./styles.css";
 
 const API_BASE =
   import.meta.env.VITE_API_BASE ?? `${window.location.protocol}//${window.location.hostname}:8000`;
+
+const MULTIOME_ENABLED = import.meta.env.DEV || import.meta.env.VITE_MULTIOME_PUBLIC === "true";
+const MULTIOME_PATH = import.meta.env.DEV ? "/preview/neurog2-multiome" : "/study/neurog2-retinal-reprogramming/multiome";
 
 const STUDIES = [
   {
@@ -1115,6 +1119,13 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
           </a>
           <h1>{study?.title ?? studyConfig.title}</h1>
           <p>{study?.description ?? studyConfig.description}</p>
+          {MULTIOME_ENABLED && studyConfig.id === "neurog2-retinal-reprogramming" && (
+            <a className="multiome-entry" href={MULTIOME_PATH}>
+              <Dna size={18} aria-hidden="true" />
+              <span>Explore Multiome <small>RNA + ATAC</small></span>
+              <ArrowRight size={17} aria-hidden="true" />
+            </a>
+          )}
         </div>
         <div className="study-header-stats">
           <div>
@@ -1542,6 +1553,10 @@ function App() {
       keepalive: true,
     }).catch(() => {});
   }, [page]);
+
+  if (MULTIOME_ENABLED && pathname === MULTIOME_PATH) {
+    return <MultiomePreview apiBase={API_BASE} />;
+  }
 
   if (requestedStudy || legacyExplorerUrl) {
     return <StudyExplorer studyConfig={requestedStudy ?? STUDIES[0]} />;

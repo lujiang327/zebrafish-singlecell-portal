@@ -98,6 +98,49 @@ Open:
 http://127.0.0.1:5173
 ```
 
+### Local Neurog2 Multiome Review
+
+Start Vite from `frontend/` with the two local review exports:
+
+```bash
+MULTIOME_PREVIEW_JSON=/private/tmp/neurog2-multiome-review.json \
+MULTIOME_ATAC_JSON=/private/tmp/neurog2-atac-review.json \
+npm run dev
+```
+
+Open `http://127.0.0.1:5173/preview/neurog2-multiome`. The second export supplies gene activity and precomputed locus coverage. Both files stay outside the repository. Serve this preview on loopback for local review.
+
+### Enable Neurog2 Multiome In Production
+
+The public Multiome page is opt-in. Review both JSON exports for public release first. They contain per-cell measurements and sample labels, plus aggregate locus coverage. The source RDS and ATAC fragment files are only needed to prepare the exports.
+
+Create the upload directory on the Linux host:
+
+```bash
+ssh lujiang@kec-ap-ps1a.med.umich.edu \
+  'mkdir -p /app/websites/zebrafish-singlecell-portal/data/public-multiome'
+```
+
+Upload the two reviewed exports from the Mac:
+
+```bash
+rsync -avP --chmod=F644 \
+  /private/tmp/neurog2-multiome-review.json \
+  /private/tmp/neurog2-atac-review.json \
+  lujiang@kec-ap-ps1a.med.umich.edu:/app/websites/zebrafish-singlecell-portal/data/public-multiome/
+```
+
+After pushing the code changes, pull them on the Linux host and set `MULTIOME_PUBLIC=true` in the existing server `.env`. Rebuild both images:
+
+```bash
+cd /app/websites/zebrafish-singlecell-portal
+git pull --ff-only
+docker compose up -d --build
+docker compose ps
+```
+
+Open `/study/neurog2-retinal-reprogramming/multiome` on the deployed site and verify RNA and ATAC, Accessibility tracks, and Motif activity. The study header links to this page. RNA preprocessing is unnecessary if the existing processed datasets are ready. To disable public access, set `MULTIOME_PUBLIC=false` and run `docker compose up -d --build` again.
+
 ## Share on Local Network
 
 To let colleagues on the same Wi-Fi or LAN view the portal from your Mac, find your local IP address:

@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from scipy import sparse
 from pydantic import BaseModel
 from uuid import UUID
@@ -30,6 +31,11 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data" / "processed"
 H5AD_PATH = Path(os.getenv("H5AD_PATH", ROOT / "annotated_clustered_corrected_doubletRemoved_Zebrafishes.h5ad"))
 EXPRESSION_CACHE_NAME = "expression.h5ad"
+MULTIOME_DIR = ROOT / "data" / "public-multiome"
+MULTIOME_EXPORTS = {
+    "embedding": "neurog2-multiome-review.json",
+    "atac": "neurog2-atac-review.json",
+}
 
 cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 allow_all_origins = cors_origins == ["*"]
@@ -208,6 +214,17 @@ def _column_counts(df: pd.DataFrame, column: str) -> list[dict[str, Any]]:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/multiome/neurog2/{export}")
+def neurog2_multiome_export(export: str):
+    filename = MULTIOME_EXPORTS.get(export)
+    if os.getenv("MULTIOME_PUBLIC", "false") != "true" or filename is None:
+        raise HTTPException(status_code=404, detail="Multiome export not available")
+    path = MULTIOME_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=503, detail="Multiome data is not ready")
+    return FileResponse(path, media_type="application/json")
 
 
 class PageView(BaseModel):

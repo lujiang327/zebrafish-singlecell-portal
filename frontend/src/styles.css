@@ -200,6 +200,46 @@ input:focus-visible {
   line-height: 1.45;
 }
 
+.multiome-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 44px;
+  margin-top: 14px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #087682;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.multiome-entry svg {
+  flex-shrink: 0;
+}
+
+.multiome-entry small {
+  display: inline-block;
+  margin-inline-start: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.multiome-entry:hover {
+  background: #075c65;
+}
+
+.multiome-entry:active {
+  background: #064850;
+}
+
+.multiome-entry:focus-visible {
+  outline: 2px solid #075c65;
+  outline-offset: 3px;
+}
+
 .study-header-stats {
   display: flex;
   align-items: stretch;
@@ -948,4 +988,120 @@ select {
   .explore-summary {
     grid-template-columns: 1fr 1fr;
   }
+}
+.multiome-preview {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.multiome-preview h1 {
+  margin: 12px 0 6px;
+  font-size: 28px;
+}
+
+.multiome-demo {
+  padding: 10px 12px;
+  background: #fff5d8;
+  color: #674c15;
+  border-radius: 4px;
+}
+
+.multiome-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 20px 0;
+}
+
+.multiome-controls label,
+.multiome-panel label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.multiome-controls select,
+.multiome-panel select,
+.multiome-controls button {
+  min-height: 36px;
+  padding: 5px 9px;
+}
+
+.multiome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 18px;
+}
+
+.multiome-panel {
+  min-width: 0;
+  border-top: 1px solid #d9e1ea;
+  padding-top: 12px;
+}
+
+.multiome-embedding {
+  width: 100%;
+  height: 420px;
+  margin-top: 8px;
+}
+
+.multiome-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.multiome-tabs button {
+  padding: 8px 12px;
+  border: 1px solid #c7d5dd;
+  border-radius: 4px;
+  background: #fff;
+  color: #203840;
+  cursor: pointer;
+}
+
+.multiome-tabs button[aria-pressed="true"] {
+  background: #156b71;
+  border-color: #156b71;
+  color: #fff;
+}
+
+.multiome-panel h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
+}
+
+.multiome-counts {
+  max-height: 420px;
+  overflow: auto;
+}
+
+.multiome-counts table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.multiome-counts th,
+.multiome-counts td {
+  padding: 6px 9px;
+  text-align: left;
+  border-bottom: 1px solid #d9e1ea;
+}
+
+.multiome-composition-bar {
+  display: block;
+  height: 3px;
+  margin-bottom: 3px;
+}
+
+.multiome-summary {
+  margin-top: 24px;
+  overflow-x: auto;
+}
+
+.multiome-summary > div:last-child {
+  min-width: 500px;
 }
