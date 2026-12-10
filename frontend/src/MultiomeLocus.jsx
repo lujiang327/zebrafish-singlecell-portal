@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import Plotly from "plotly.js-dist-min";
+import { PLOT_LOOK, plotPurge, plotReact } from "./plotlySafe";
 import { Hand, RotateCcw, Search, ZoomIn } from "lucide-react";
 
 const TRACK_COLORS = {
@@ -14,7 +14,7 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
 
   useEffect(() => {
     const node = ref.current;
-    return () => Plotly.purge(node);
+    return () => plotPurge(node);
   }, []);
 
   useEffect(() => {
@@ -117,11 +117,12 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
         y: x.map((_, index) => peakY + 0.35 * Math.sin(Math.PI * index / 24)),
         line: { color: "#a76b24", width: 1.5 }, name: "Peak–gene link" });
     }
-    Plotly.react(ref.current, traces, {
+    plotReact(ref.current, traces, {
+      ...PLOT_LOOK,
       height: compact ? tracks.length * 72 + 110 : tracks.length * 85 + 150,
       showlegend: false, hovermode: "closest", shapes, barmode: "overlay",
       dragmode: dragMode, uirevision: `${locus.gene}:${range?.join(":") ?? "full"}`,
-      margin: { l: compact ? 84 : 150, r: 18, t: 28, b: 42 },
+      margin: { l: compact ? 84 : 150, r: 18, t: compact ? 18 : 28, b: 42 },
       xaxis: { anchor: "free", position: 0, domain: [0, hasExpression ? 0.74 : 1], range: range ?? [locus.start, locus.end],
         minallowed: locus.start, maxallowed: locus.end,
         title: compact ? locus.chromosome : `${locus.chromosome} position (bp)`, tickformat: ",d",
@@ -133,7 +134,7 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
       annotations: [...tracks.map(({ name, cells }, index) => ({
         xref: "paper", yref: "paper", x: compact ? 0.015 : 0, xshift: compact ? 0 : -42,
         y: 1 - (index + 0.23) * rowHeight, xanchor: compact ? "left" : "right", showarrow: false,
-        text: `${name} · ${cells.toLocaleString()}`, bgcolor: "#ffffff",
+        text: `${name} · ${cells.toLocaleString()}`, bgcolor: "rgba(255,255,255,0.85)",
         font: { size: 11, color: TRACK_COLORS[name] ?? "#156b71" },
       })), ...expressionAnnotations, ...strandMarks],
     }, { responsive: true, displaylogo: false, scrollZoom: !compact, toImageButtonOptions: { filename: `${locus.gene}-atac-coverage` } });
@@ -188,7 +189,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
 
   function renderTracks(item, compact = false) {
     const tracks = tracksFor(item, compact);
-    if (!tracks.length) return <p>No eligible cells in this group.</p>;
+    if (!tracks.length) return <p className="multiome-note">No eligible cells in this group.</p>;
     const rna = expression[sample]?.[item.gene];
     return <CoveragePlot key={`${item.gene}:${reset}`} locus={item} expression={rna}
       tracks={tracks} binSize={coverage.binSize} compact={compact} dragMode={dragMode}
@@ -213,54 +214,68 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
     setView("locus");
   }
 
+  const sampleName = (name) => name === "Control" ? "mScarlet3 (control)" : name.replaceAll("_", "-");
   return (
-    <section className="multiome-panel multiome-loci">
-      <h2>Chromatin accessibility</h2>
-      <div className="multiome-tabs" aria-label="Accessibility view">
-        <button type="button" aria-pressed={view === "selected"} onClick={() => setView("selected")}>Selected loci</button>
-        <button type="button" aria-pressed={view === "locus"} onClick={() => setView("locus")}>Single locus</button>
-      </div>
-      <form className="multiome-controls" onSubmit={search}>
-        <label>Gene, peak ID, or genomic interval
-          <input list="multiome-loci" value={query} onChange={(event) => setQuery(event.target.value)} />
-        </label>
-        <datalist id="multiome-loci">{loci.map(({ gene }) => <option key={gene} value={gene} />)}</datalist>
-        <button type="submit" aria-label="Search locus" title="Search locus"><Search size={16} /></button>
-      </form>
-      {error && <p role="alert">{error}</p>}
-      <div className="multiome-controls" aria-label="Coverage controls">
+    <div className="multiome-loci">
+      <div className="multiome-controls multiome-toolbar" aria-label="Coverage controls">
+        <div className="multiome-tabs multiome-tabs-small" aria-label="Accessibility view">
+          <button type="button" aria-pressed={view === "selected"} onClick={() => setView("selected")}>Selected loci</button>
+          <button type="button" aria-pressed={view === "locus"} onClick={() => setView("locus")}>Single locus</button>
+        </div>
+        <form className="multiome-locus-search" onSubmit={search}>
+          <label className="multiome-search">Gene or genomic interval
+            <span className="multiome-search-field"><Search size={15} aria-hidden="true" />
+              <input list="multiome-loci" value={query} placeholder="Ascl1 or chr10:87480000-87500000"
+                onChange={(event) => setQuery(event.target.value)} /></span>
+          </label>
+          <datalist id="multiome-loci">{loci.map(({ gene }) => <option key={gene} value={gene} />)}</datalist>
+          <button type="submit" className="multiome-primary">Go</button>
+        </form>
         <label>Sample<select value={sample} onChange={(event) => setSample(event.target.value)}>
-          {coverage.samples.map((name) => <option key={name} value={name}>
-            {name === "Control" ? "mScarlet3 (control)" : name.replaceAll("_", "-")}
-          </option>)}
+          {coverage.samples.map((name) => <option key={name} value={name}>{sampleName(name)}</option>)}
         </select></label>
         <label>Cell type<select value={cellType} onChange={(event) => setCellType(event.target.value)}>
           <option value="">Default groups</option>
           {TRACK_ORDER.map((name) => <option key={name}>{name}</option>)}
         </select></label>
-        <button type="button" aria-label="Pan" title="Pan" aria-pressed={dragMode === "pan"} onClick={() => setDragMode("pan")}><Hand size={16} /></button>
-        <button type="button" aria-label="Box zoom" title="Box zoom" aria-pressed={dragMode === "zoom"} onClick={() => setDragMode("zoom")}><ZoomIn size={16} /></button>
-        <button type="button" aria-label="Reset view" title="Reset view" onClick={() => { setRange(null); setReset(reset + 1); }}><RotateCcw size={16} /></button>
+        <div className="multiome-icon-group" role="group" aria-label="Plot tools">
+          <button type="button" aria-label="Pan" title="Pan" aria-pressed={dragMode === "pan"} onClick={() => setDragMode("pan")}><Hand size={16} /></button>
+          <button type="button" aria-label="Box zoom" title="Box zoom" aria-pressed={dragMode === "zoom"} onClick={() => setDragMode("zoom")}><ZoomIn size={16} /></button>
+          <button type="button" aria-label="Reset view" title="Reset view" onClick={() => { setRange(null); setReset(reset + 1); }}><RotateCcw size={16} /></button>
+        </div>
       </div>
-      <p>{coverage.assembly} · {coverage.cells.toLocaleString()} eligible ATAC cells · {coverage.binSize} bp bins</p>
-      <details>
-        <summary>Coverage normalization</summary>
-        <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks within a locus share a CPM scale.</p>
-        <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
-      </details>
+      {error && <p className="multiome-alert" role="alert">{error}</p>}
+      <div className="multiome-meta">
+        <span className="multiome-chip">{coverage.assembly}</span>
+        <span className="multiome-chip">{coverage.cells.toLocaleString()} ATAC cells</span>
+        <span className="multiome-chip">{coverage.binSize} bp bins</span>
+        <span className="multiome-chip">{sampleName(sample)}</span>
+        <details>
+          <summary>How coverage is normalized</summary>
+          <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks within a locus share a CPM scale.</p>
+          <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
+        </details>
+      </div>
       {view === "selected" ? <>
-        <p>ATAC coverage (CPM) and SCT RNA expression for the selected sample. Coverage uses a shared scale within each locus. Percentages show cells with nonzero RNA.</p>
+        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Coverage uses a shared scale within each locus. Percentages show cells with nonzero RNA.</p>
         <div className="multiome-locus-grid">{selectedLoci.map((item) => (
-          <section key={item.gene} className="multiome-locus-panel">
-            <h3>{item.gene}</h3>
+          <section key={item.gene} className="multiome-panel multiome-locus-panel">
+            <header className="multiome-panel-head">
+              <h3>{item.gene}</h3>
+              <span className="multiome-chip">{item.chromosome}:{item.start.toLocaleString()}–{item.end.toLocaleString()}</span>
+            </header>
             {renderTracks(item, true)}
           </section>
         ))}</div>
-      </> : <>
-        <p>{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · Cell-type pseudobulk coverage (CPM) · SCT RNA percentages show cells with nonzero expression</p>
-        {!locus.links?.length && <p>No peak–gene links in this locus export.</p>}
+      </> : <section className="multiome-panel">
+        <header className="multiome-panel-head">
+          <h2>{locus.gene}</h2>
+          <span className="multiome-chip">{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()}</span>
+          <span className="multiome-panel-status">Cell-type pseudobulk coverage (CPM) · SCT RNA percentages show cells with nonzero expression</span>
+        </header>
+        {!locus.links?.length && <p className="multiome-note">No peak–gene links in this locus export.</p>}
         {renderTracks(locus)}
-      </>}
-    </section>
+      </section>}
+    </div>
   );
 }

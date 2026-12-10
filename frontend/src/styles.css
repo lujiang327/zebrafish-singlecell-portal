@@ -989,37 +989,97 @@ select {
     grid-template-columns: 1fr 1fr;
   }
 }
+.multiome-shell .study-header h1 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.multiome-badge {
+  border: 1px solid #f5d98b;
+  border-radius: 999px;
+  padding: 3px 9px;
+  background: #fff8e1;
+  color: #7a5a12;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
 .multiome-preview {
-  max-width: 1440px;
+  display: grid;
+  gap: 16px;
+  max-width: 1480px;
   margin: 0 auto;
-  padding: 24px;
+  padding: 20px 28px 40px;
 }
 
-.multiome-preview h1 {
-  margin: 12px 0 6px;
-  font-size: 28px;
+/* Segmented controls: main views and the small in-panel switches. */
+.multiome-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  gap: 4px;
+  border: 1px solid #ccd6e1;
+  border-radius: 9px;
+  padding: 3px;
+  background: #ffffff;
 }
 
-.multiome-demo {
-  padding: 10px 12px;
-  background: #fff5d8;
-  color: #674c15;
-  border-radius: 4px;
+.multiome-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 14px;
+  background: transparent;
+  color: #475569;
+  font-weight: 600;
+  cursor: pointer;
 }
 
+.multiome-tabs button:hover {
+  background: #f1f5f9;
+  box-shadow: none;
+}
+
+.multiome-tabs button[aria-pressed="true"] {
+  background: #087f8c;
+  color: #ffffff;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.16);
+}
+
+.multiome-tabs-small button {
+  min-height: 30px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+/* Toolbar card holding the filters. */
 .multiome-controls {
   display: flex;
   align-items: end;
   flex-wrap: wrap;
-  gap: 14px;
-  margin: 20px 0;
+  gap: 12px 16px;
+}
+
+.multiome-toolbar {
+  border: 1px solid #d8e0ea;
+  border-radius: 10px;
+  padding: 14px 16px;
+  background: #ffffff;
 }
 
 .multiome-controls label,
 .multiome-panel label {
   display: grid;
-  gap: 6px;
-  font-weight: 600;
+  gap: 5px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .multiome-controls select,
@@ -1027,79 +1087,248 @@ select {
 .multiome-controls input,
 .multiome-controls button {
   min-height: 36px;
-  padding: 5px 9px;
+  border: 1px solid #ccd6e1;
+  border-radius: 7px;
+  padding: 5px 10px;
+  background: #ffffff;
+  color: #172033;
+  font-size: 14px;
+  font-weight: 500;
 }
 
+.multiome-controls select {
+  min-width: 140px;
+  cursor: pointer;
+}
+
+.multiome-controls .multiome-tabs button {
+  border: 0;
+  font-weight: 600;
+}
+
+.multiome-search-field {
+  position: relative;
+  display: block;
+}
+
+.multiome-search-field svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  color: #64748b;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.multiome-controls .multiome-search-field input {
+  width: 100%;
+  min-width: 300px;
+  padding-left: 32px;
+}
+
+.multiome-locus-search {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.multiome-controls .multiome-primary {
+  border-color: #087f8c;
+  padding: 5px 16px;
+  background: #087f8c;
+  color: #ffffff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.multiome-controls .multiome-primary:hover {
+  background: #0f766e;
+}
+
+.multiome-icon-group {
+  display: inline-flex;
+  border: 1px solid #ccd6e1;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.multiome-controls .multiome-icon-group button {
+  display: grid;
+  place-items: center;
+  min-width: 38px;
+  border: 0;
+  border-right: 1px solid #e2e8f0;
+  border-radius: 0;
+  color: #475569;
+  cursor: pointer;
+}
+
+.multiome-controls .multiome-icon-group button:last-child {
+  border-right: 0;
+}
+
+.multiome-controls .multiome-icon-group button[aria-pressed="true"] {
+  background: #e6f4f5;
+  color: #087f8c;
+}
+
+.multiome-count {
+  margin-left: auto;
+  align-self: center;
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: #f1f5f9;
+  color: #526173;
+  font-size: 13px;
+}
+
+.multiome-count strong {
+  color: #172033;
+}
+
+.multiome-alert {
+  margin: 0;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 9px 12px;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+/* Cards. */
 .multiome-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 16px;
 }
 
 .multiome-panel {
   min-width: 0;
-  border-top: 1px solid #d9e1ea;
-  padding-top: 12px;
+  border: 1px solid #d8e0ea;
+  border-radius: 10px;
+  padding: 16px 18px 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.multiome-panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 6px;
+}
+
+.multiome-panel h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.multiome-panel h3 {
+  margin: 0;
+  color: #111827;
+  font-size: 15px;
+}
+
+.multiome-panel-head .multiome-tabs {
+  margin-left: auto;
+}
+
+.multiome-chip {
+  border: 1px solid #d7e7ea;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: #f0f8f9;
+  color: #0f5f66;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.multiome-panel-status,
+.multiome-note {
+  color: #617083;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.multiome-note {
+  margin: 0 0 6px;
 }
 
 .multiome-embedding {
   width: 100%;
-  height: 420px;
-  margin-top: 8px;
+  height: 440px;
 }
 
-.multiome-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.multiome-tabs button {
-  padding: 8px 12px;
-  border: 1px solid #c7d5dd;
-  border-radius: 4px;
-  background: #fff;
-  color: #203840;
-  cursor: pointer;
-}
-
-.multiome-tabs button[aria-pressed="true"] {
-  background: #156b71;
-  border-color: #156b71;
-  color: #fff;
-}
-
-.multiome-panel h2 {
-  font-size: 17px;
-  margin: 0 0 8px;
-}
-
+/* Composition table. */
 .multiome-counts {
-  max-height: 420px;
+  max-height: 460px;
   overflow: auto;
 }
 
 .multiome-counts table {
   width: 100%;
   border-collapse: collapse;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
 .multiome-counts th,
 .multiome-counts td {
-  padding: 6px 9px;
+  padding: 9px 10px;
   text-align: left;
-  border-bottom: 1px solid #d9e1ea;
+  border-bottom: 1px solid #edf1f5;
 }
 
-.multiome-composition-bar {
+.multiome-counts thead th {
+  color: #617083;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border-bottom-color: #d8e0ea;
+}
+
+.multiome-counts tbody th {
+  white-space: nowrap;
+}
+
+.multiome-counts tfoot th,
+.multiome-counts tfoot td {
+  border-bottom: 0;
+  border-top: 1px solid #d8e0ea;
+  font-weight: 700;
+}
+
+.multiome-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+
+.multiome-composition-value {
   display: block;
-  height: 3px;
-  margin-bottom: 3px;
+  margin-bottom: 5px;
+}
+
+.multiome-composition-track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: #eef2f6;
+  overflow: hidden;
+}
+
+.multiome-composition-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
 }
 
 .multiome-summary {
-  margin-top: 24px;
   overflow-x: auto;
 }
 
@@ -1107,24 +1336,81 @@ select {
   min-width: 500px;
 }
 
+/* Accessibility tracks. */
 .multiome-loci {
-  margin-top: 18px;
+  display: grid;
+  gap: 14px;
+}
+
+.multiome-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.multiome-meta details {
+  color: #475569;
+  font-size: 13px;
+}
+
+.multiome-meta summary {
+  color: #087f8c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.multiome-meta details[open] {
+  flex-basis: 100%;
+  border: 1px solid #d8e0ea;
+  border-radius: 8px;
+  padding: 10px 14px;
+  background: #ffffff;
+}
+
+.multiome-meta details p {
+  margin: 8px 0 0;
+  line-height: 1.5;
 }
 
 .multiome-locus-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 355px), 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
 }
 
 .multiome-locus-panel {
-  min-width: 0;
-  background: #fff;
-  border-top: 1px solid #c7d5dd;
+  padding: 14px 14px 8px;
 }
 
-.multiome-locus-panel h3 {
-  margin: 12px 0 0;
-  text-align: center;
-  font-size: 16px;
+@media (max-width: 760px) {
+  .multiome-shell .study-header {
+    flex-direction: column;
+    padding: 18px;
+  }
+
+  .multiome-preview {
+    padding: 16px 14px 32px;
+  }
+
+  .multiome-count {
+    margin-left: 0;
+  }
+
+  .multiome-controls .multiome-search,
+  .multiome-locus-search {
+    flex: 1 1 100%;
+  }
+
+  .multiome-locus-search .multiome-search {
+    flex: 1 1 auto;
+  }
+
+  .multiome-controls .multiome-search-field input {
+    min-width: 0;
+  }
+
+  .multiome-embedding {
+    height: 360px;
+  }
 }

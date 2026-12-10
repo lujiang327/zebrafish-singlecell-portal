@@ -36,6 +36,7 @@ MULTIOME_EXPORTS = {
     "embedding": "neurog2-multiome-review.json",
     "atac": "neurog2-atac-review.json",
 }
+MULTIOME_FEATURES_NAME = "neurog2-features.h5"
 
 cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 allow_all_origins = cors_origins == ["*"]
@@ -214,6 +215,93 @@ def _column_counts(df: pd.DataFrame, column: str) -> list[dict[str, Any]]:
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+MULTIOME_FEATURE_KINDS = ("rna", "activity", "motif")
+
+
+def _require_multiome_public() -> None:
+    if os.getenv("MULTIOME_PUBLIC", "false") != "true":
+        raise HTTPException(status_code=404, detail="Multiome export not available")
+
+
+@lru_cache(maxsize=1)
+def _multiome_features() -> dict[str, Any]:
+    """Open the per-feature HDF5 export once and index feature names for each kind."""
+    import h5py
+
+    path = Path(os.getenv("MULTIOME_FEATURES_PATH", MULTIOME_DIR / MULTIOME_FEATURES_NAME))
+    if not path.is_file():
+        raise HTTPException(status_code=503, detail="Multiome feature data is not ready")
+    handle = h5py.File(path, "r")
+    kinds: dict[str, Any] = {}
+    for kind in MULTIOME_FEATURE_KINDS:
+        group = handle[kind]
+        ids = [value.decode() if isinstance(value, bytes) else str(value) for value in group["ids"][()]]
+        names = [value.decode() if isinstance(value, bytes) else str(value) for value in group["names"][()]]
+        kinds[kind] = {
+            "group": group,
+            "ids": ids,
+            "names": names,
+            "lookup": {key.lower(): index for index, key in enumerate(ids)},
+            "digits": int(group.attrs.get("digits", 4)),
+        }
+    return {"n_cells": int(handle.attrs["n_cells"]), "kinds": kinds}
+
+
+def _multiome_kind(kind: str) -> dict[str, Any]:
+    _require_multiome_public()
+    if kind not in MULTIOME_FEATURE_KINDS:
+        raise HTTPException(status_code=404, detail="Unknown feature kind")
+    return _multiome_features()["kinds"][kind]
+
+
+@app.get("/api/multiome/neurog2/features")
+def neurog2_multiome_features(kind: str, q: str = "", limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+    """Search feature names. Motifs match on JASPAR ID or transcription factor name."""
+    entry = _multiome_kind(kind)
+    query = q.strip().lower()
+    ranked: list[tuple[int, int]] = []
+    for index, (feature_id, name) in enumerate(zip(entry["ids"], entry["names"])):
+        keys = (feature_id.lower(), name.lower())
+        if not query:
+            rank = 2
+        elif query in keys:
+            rank = 0
+        elif any(key.startswith(query) for key in keys):
+            rank = 1
+        elif any(query in key for key in keys):
+            rank = 2
+        else:
+            continue
+        ranked.append((rank, len(name), name.lower(), index))
+    ranked.sort()
+    return {
+        "kind": kind,
+        "total": len(entry["ids"]),
+        "features": [{"id": entry["ids"][index], "name": entry["names"][index]} for *_, index in ranked[:limit]],
+    }
+
+
+@app.get("/api/multiome/neurog2/feature/{kind}/{feature_id}")
+def neurog2_multiome_feature(kind: str, feature_id: str) -> dict[str, Any]:
+    """Return one feature's values for every exported cell, in export cell order."""
+    entry = _multiome_kind(kind)
+    index = entry["lookup"].get(feature_id.strip().lower())
+    if index is None:
+        raise HTTPException(status_code=404, detail=f"{feature_id} is not in the {kind} export")
+    group = entry["group"]
+    n_cells = _multiome_features()["n_cells"]
+    if "indptr" in group:
+        start, stop = (int(value) for value in group["indptr"][index:index + 2])
+        values = np.zeros(n_cells, dtype=np.float32)
+        values[group["indices"][start:stop]] = group["data"][start:stop]
+    else:
+        values = np.asarray(group["data"][index], dtype=np.float32)
+    values = np.round(np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0).astype(float), entry["digits"])
+    if entry["digits"] == 0:
+        values = values.astype(int)
+    return {"kind": kind, "id": entry["ids"][index], "name": entry["names"][index], "values": values.tolist()}
 
 
 @app.get("/api/multiome/neurog2/{export}")

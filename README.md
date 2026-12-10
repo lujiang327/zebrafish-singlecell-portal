@@ -110,11 +110,41 @@ npm run dev
 
 Open `http://127.0.0.1:5173/preview/neurog2-multiome`. The second export supplies gene activity and precomputed locus coverage. Both files stay outside the repository. Serve this preview on loopback for local review.
 
+Gene and motif search loads one feature at a time from the backend. To search every gene and motif locally, start the backend with the feature file:
+
+```bash
+MULTIOME_PUBLIC=true MULTIOME_FEATURES_PATH=/private/tmp/neurog2-features.h5 \
+uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+Without the feature file, search covers only the eight genes and eight motifs bundled in the JSON exports.
+
+### Build The Neurog2 Feature File
+
+`neurog2-features.h5` holds SCT RNA and ATAC gene activity for every gene and chromVAR scores and TF names for every motif. Cells follow the portal export order and no barcodes are stored. Gene activity counts fragments over the gene body plus 2 kb upstream, as in the bundled export.
+
+Run the export on a Great Lakes compute node. It writes binaries to `~/neurog2-portal-export`:
+
+```bash
+ssh greatlakes 'srun --account=thahoang0 --partition=standard --time=03:00:00 --mem=64G --cpus-per-task=4 \
+  /nfs/turbo/umms-thahoang/sherine/miniconda/envs/seurat5/bin/Rscript --vanilla -' \
+  < scripts/neurog2-multiome/export_features.R
+rsync -avP greatlakes:neurog2-portal-export/ /private/tmp/neurog2-portal-export/
+```
+
+Build the HDF5 file. The script stops if any bundled gene, motif or activity row differs from the new export:
+
+```bash
+python scripts/neurog2-multiome/build_features_h5.py /private/tmp/neurog2-portal-export \
+  /private/tmp/neurog2-multiome-review.json /private/tmp/neurog2-atac-review.json \
+  /private/tmp/neurog2-features.h5
+```
+
 ### Enable Neurog2 Multiome In Production
 
 The Accessibility tracks view uses 100 bp bins counted from the verified study ATAC fragments for all 17,278 eligible cells. CPM is the bin's fragment-end count per million genome-wide ends for the selected sample and cell type. Pooled tracks combine raw counts and denominators before normalizing. The reference is mouse mm10 (GRCm38) with the study's mScarlet3 sequence. The exported peak intervals and exon models use 1-based inclusive coordinates. The browser requires the fragment-based export and rejects the obsolete BigWig summary, which repeated coverage arrays across loci.
 
-The public Multiome page is opt-in. Review both JSON exports for public release first. They contain per-cell measurements and sample labels, plus aggregate locus coverage. The source RDS and ATAC fragment files are only needed to prepare the exports.
+The public Multiome page is opt-in. Review both JSON exports and the feature file for public release first. They contain per-cell measurements and sample labels, plus aggregate locus coverage. The source RDS and ATAC fragment files are only needed to prepare the exports.
 
 Create the upload directory on the Linux host:
 
@@ -123,12 +153,13 @@ ssh lujiang@kec-ap-ps1a.med.umich.edu \
   'mkdir -p /app/websites/zebrafish-singlecell-portal/data/public-multiome'
 ```
 
-Upload the two reviewed exports from the Mac:
+Upload the reviewed exports from the Mac:
 
 ```bash
 rsync -avP --chmod=Fu=rw,Fgo=r \
   /private/tmp/neurog2-multiome-review.json \
   /private/tmp/neurog2-atac-review.json \
+  /private/tmp/neurog2-features.h5 \
   lujiang@kec-ap-ps1a.med.umich.edu:/app/websites/zebrafish-singlecell-portal/data/public-multiome/
 ```
 
