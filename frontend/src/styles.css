@@ -1105,3 +1105,25 @@ select {
 .multiome-summary > div:last-child {
   min-width: 500px;
 }
+
+.multiome-loci {
+  margin-top: 18px;
+}
+
+.multiome-locus-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 355px), 1fr));
+  gap: 18px;
+}
+
+.multiome-locus-panel {
+  min-width: 0;
+  background: #fff;
+  border-top: 1px solid #c7d5dd;
+}
+
+.multiome-locus-panel h3 {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: 16px;
+}

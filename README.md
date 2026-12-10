@@ -112,6 +112,8 @@ Open `http://127.0.0.1:5173/preview/neurog2-multiome`. The second export supplie
 
 ### Enable Neurog2 Multiome In Production
 
+The Accessibility tracks view uses 100 bp bins counted from the verified study ATAC fragments for all 17,278 eligible cells. CPM is the bin's fragment-end count per million genome-wide ends for the selected sample and cell type. Pooled tracks combine raw counts and denominators before normalizing. The reference is mouse mm10 (GRCm38) with the study's mScarlet3 sequence. The exported peak intervals and exon models use 1-based inclusive coordinates. The browser requires the fragment-based export and rejects the obsolete BigWig summary, which repeated coverage arrays across loci.
+
 The public Multiome page is opt-in. Review both JSON exports for public release first. They contain per-cell measurements and sample labels, plus aggregate locus coverage. The source RDS and ATAC fragment files are only needed to prepare the exports.
 
 Create the upload directory on the Linux host:
@@ -124,7 +126,7 @@ ssh lujiang@kec-ap-ps1a.med.umich.edu \
 Upload the two reviewed exports from the Mac:
 
 ```bash
-rsync -avP --chmod=F644 \
+rsync -avP --chmod=Fu=rw,Fgo=r \
   /private/tmp/neurog2-multiome-review.json \
   /private/tmp/neurog2-atac-review.json \
   lujiang@kec-ap-ps1a.med.umich.edu:/app/websites/zebrafish-singlecell-portal/data/public-multiome/

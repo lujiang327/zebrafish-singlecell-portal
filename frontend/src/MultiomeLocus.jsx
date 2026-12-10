@@ -1,19 +1,176 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Plotly from "plotly.js-dist-min";
-import { Search } from "lucide-react";
+import { Hand, RotateCcw, Search, ZoomIn } from "lucide-react";
 
 const TRACK_COLORS = {
   MG: "#006bac", MGPC: "#43a5a1", AC: "#c42342", BC: "#7967b3", Rod: "#687885", Cones: "#e68a00",
 };
 const TRACK_ORDER = Object.keys(TRACK_COLORS);
+const FIGURE_LOCI = ["Hes1", "Neurog2", "Ascl1", "Insm1", "Neurod1", "Atoh7"];
+const FIGURE_GROUPS = ["MG", "Intermediate", "MGPC"];
 
-export default function LocusBrowser({ loci }) {
+function CoveragePlot({ locus, range, expression, tracks, binSize, compact = false, dragMode }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const node = ref.current;
+    return () => Plotly.purge(node);
+  }, []);
+
+  useEffect(() => {
+    const hasExpression = tracks.some(({ name }) => expression?.[name]?.length);
+    const max = Math.max(0.001, ...tracks.flatMap(({ values }) => values.filter(Number.isFinite)));
+    const annotationHeight = 0.18;
+    const rowHeight = (1 - annotationHeight) / tracks.length;
+    const coverageAxes = {};
+    const traces = tracks.map(({ name, values }, index) => {
+      const intervals = values.map((_, bin) => {
+        const start = locus.start + bin * binSize;
+        return [start, Math.min(start + binSize - 1, locus.end)];
+      });
+      const x = intervals.map(([start, end]) => (start + end) / 2);
+      const id = index + 2;
+      const top = 1 - index * rowHeight;
+      coverageAxes[`yaxis${id}`] = {
+        domain: [top - rowHeight + 0.022, top - 0.012], anchor: "x",
+        range: [0, max], fixedrange: true, showgrid: false,
+        tickvals: [0, max / 2, max], tickformat: ".3~g", tickfont: { size: 10 },
+        zeroline: true, zerolinecolor: "#a2aeb4",
+      };
+      return {
+        type: "bar", name, x, y: values, yaxis: `y${id}`,
+        width: intervals.map(([start, end]) => end - start + 1),
+        marker: { color: TRACK_COLORS[name] ?? "#156b71", line: { width: 0 } },
+        customdata: intervals,
+        hovertemplate: `${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<br>%{y:.4g} CPM<extra>%{fullData.name}</extra>`,
+      };
+    });
+    const expressionAnnotations = [];
+    if (hasExpression) {
+      const expressionMax = tracks.reduce((max, { name }) =>
+        (expression[name] ?? []).reduce((m, value) => Math.max(m, value), max), 0.05);
+      tracks.forEach(({ name }, index) => {
+        const values = expression[name];
+        if (!values?.length) return;
+        const axis = tracks.length + index + 2;
+        coverageAxes[`yaxis${axis}`] = {
+          domain: coverageAxes[`yaxis${index + 2}`].domain, anchor: "x2", range: [-0.5, 0.5],
+          visible: false, fixedrange: true,
+        };
+        traces.push({
+          type: "violin", name, orientation: "h", side: "positive", spanmode: "hard",
+          xaxis: "x2", yaxis: `y${axis}`, x: values, y: values.map(() => 0), points: false,
+          width: 0.8, fillcolor: TRACK_COLORS[name], line: { color: TRACK_COLORS[name], width: 1 },
+          hoverinfo: "x+name",
+        });
+      });
+      coverageAxes.xaxis2 = {
+        domain: [0.81, 1], anchor: "free", position: annotationHeight - 0.015,
+        range: [0, expressionMax * 1.05], fixedrange: true, showgrid: false, zeroline: true,
+        tickfont: { size: 9 }, nticks: 3,
+      };
+      expressionAnnotations.push({
+        xref: "paper", yref: "paper", x: 1, y: 1, yshift: 13,
+        xanchor: "right", showarrow: false, text: "SCT RNA", font: { size: 11 },
+      });
+    }
+    const geneY = 0.12;
+    const peakY = 0.57;
+    const shapes = [
+      { type: "line", xref: "x", yref: "y", layer: "below", x0: locus.geneStart, x1: locus.geneEnd,
+        y0: geneY, y1: geneY, line: { color: "#31496a", width: 2 } },
+    ];
+    const exonIntervals = [...(locus.exons ?? [])].sort((a, b) => a[0] - b[0]);
+    const direction = locus.strand === "-" ? "‹" : "›";
+    const strandMarks = [];
+    const markSpacing = Math.max(1, Math.ceil((locus.end - locus.start) / 32));
+    if (locus.strand === "+" || locus.strand === "-") {
+      for (let x = locus.geneStart + markSpacing / 2; x < locus.geneEnd; x += markSpacing) {
+        if (!exonIntervals.some(([start, end]) => x >= start && x <= end)) {
+          strandMarks.push({ x, y: geneY, xref: "x", yref: "y", text: direction,
+            showarrow: false, font: { color: "#31496a", size: 12 } });
+        }
+      }
+    }
+    function intervalTrack(intervals, y, color, label) {
+      return { type: "bar", x: intervals.map(([a, b]) => (a + b) / 2),
+        y: intervals.map(() => 0.2), base: y - 0.1,
+        width: intervals.map(([a, b]) => b - a + 1), customdata: intervals,
+        marker: { color, line: { width: 0 } }, xaxis: "x", yaxis: "y",
+        hovertemplate: `${label}<br>${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<extra></extra>` };
+    }
+    traces.push(
+      intervalTrack(exonIntervals, geneY, "#31496a", `${locus.gene} exon (${locus.strand})`),
+      intervalTrack(locus.peaks ?? [], peakY, "#748794", "Called ATAC peak"),
+    );
+    for (const link of locus.links ?? []) {
+      const x = Array.from({ length: 25 }, (_, index) => link[0] + (link[1] - link[0]) * index / 24);
+      traces.push({ type: "scatter", mode: "lines", x,
+        y: x.map((_, index) => peakY + 0.35 * Math.sin(Math.PI * index / 24)),
+        line: { color: "#a76b24", width: 1.5 }, name: "Peak–gene link" });
+    }
+    Plotly.react(ref.current, traces, {
+      height: compact ? tracks.length * 72 + 110 : tracks.length * 85 + 150,
+      showlegend: false, hovermode: "closest", shapes, barmode: "overlay",
+      dragmode: dragMode, uirevision: `${locus.gene}:${range?.join(":") ?? "full"}`,
+      margin: { l: compact ? 58 : 105, r: 18, t: 28, b: 42 },
+      xaxis: { anchor: "free", position: 0, domain: [0, hasExpression ? 0.74 : 1], range: range ?? [locus.start, locus.end],
+        minallowed: locus.start, maxallowed: locus.end,
+        title: compact ? locus.chromosome : `${locus.chromosome} position (bp)`, tickformat: ",d",
+        nticks: compact ? 3 : 7, tickfont: { size: 10 }, showgrid: false },
+      yaxis: { domain: [0, annotationHeight - 0.02], range: [-0.12, 1], fixedrange: true, showgrid: false, zeroline: false,
+        tickvals: [peakY, geneY], ticktext: ["Peaks", `${locus.gene} (${locus.strand ?? "?"})`] },
+      ...coverageAxes,
+      annotations: [...tracks.map(({ name, cells }, index) => ({
+        xref: "paper", yref: "paper", x: compact ? 0.015 : 0, xshift: compact ? 0 : -42,
+        y: 1 - (index + 0.23) * rowHeight, xanchor: compact ? "left" : "right", showarrow: false,
+        text: `${name} · ${cells.toLocaleString()}`, bgcolor: "#ffffff",
+        font: { size: 11, color: TRACK_COLORS[name] ?? "#156b71" },
+      })), ...expressionAnnotations, ...strandMarks],
+    }, { responsive: true, displaylogo: false, scrollZoom: !compact, toImageButtonOptions: { filename: `${locus.gene}-atac-coverage` } });
+  }, [binSize, compact, dragMode, expression, locus, range, tracks]);
+
+  return <div ref={ref} aria-label={`${locus.gene} ATAC locus coverage tracks`} />;
+}
+
+export default function LocusBrowser({ loci, coverage, expressionByGene, cells, genes }) {
   const initial = loci.find(({ gene }) => gene === "Ascl1") ?? loci[0];
+  const [view, setView] = useState("figure");
   const [locus, setLocus] = useState(initial);
   const [range, setRange] = useState(null);
   const [query, setQuery] = useState(initial.gene);
   const [error, setError] = useState("");
-  const ref = useRef(null);
+  const [sample, setSample] = useState("All samples");
+  const [cellType, setCellType] = useState("");
+  const [dragMode, setDragMode] = useState("pan");
+  const [reset, setReset] = useState(0);
+  const figureLoci = FIGURE_LOCI.map((gene) => loci.find((item) => item.gene === gene)).filter(Boolean);
+  const expression = useMemo(() => {
+    const available = {};
+    genes.forEach((gene, index) => {
+      const groups = {};
+      for (const cell of cells) {
+        if (!cell.celltype) continue;
+        (groups[cell.celltype] ??= []).push(cell.rna[index]);
+      }
+      available[gene] = groups;
+    });
+    return { ...available, ...expressionByGene };
+  }, [cells, expressionByGene, genes]);
+
+  function tracksFor(item, compact) {
+    const order = cellType ? [cellType] : compact ? FIGURE_GROUPS : TRACK_ORDER;
+    return order.flatMap((name) => item.tracks.filter((track) => track.name === name && track.sample === sample));
+  }
+
+  function renderTracks(item, compact = false) {
+    const tracks = tracksFor(item, compact);
+    if (!tracks.length) return <p>No eligible cells in this group.</p>;
+    const rna = sample === "All samples" ? expression[item.gene] : undefined;
+    return <CoveragePlot key={`${item.gene}:${reset}`} locus={item} expression={rna}
+      tracks={tracks} binSize={coverage.binSize} compact={compact} dragMode={dragMode}
+      range={compact ? undefined : range} />;
+  }
 
   function search(event) {
     event.preventDefault();
@@ -24,63 +181,22 @@ export default function LocusBrowser({ loci }) {
         Number(interval[2]) >= item.start && Number(interval[3]) <= item.end &&
         Number(interval[2]) < Number(interval[3])));
     if (!match) {
-      setError("This gene or genomic interval is outside the exported preview loci.");
+      setError("This gene or genomic interval is outside the exported loci.");
       return;
     }
     setError("");
     setLocus(match);
     setRange(interval ? [Number(interval[2]), Number(interval[3])] : null);
+    setView("locus");
   }
 
-  useEffect(() => {
-    const node = ref.current;
-    return () => Plotly.purge(node);
-  }, []);
-
-  useEffect(() => {
-    const tracks = [...locus.tracks].sort((a, b) => TRACK_ORDER.indexOf(a.name) - TRACK_ORDER.indexOf(b.name));
-    const max = Math.max(0.001, ...tracks.flatMap(({ values }) => values.filter(Number.isFinite)));
-    const band = 1.15;
-    const rows = tracks.map((_, index) => (tracks.length - index) * band);
-    const traces = tracks.flatMap(({ name, values }, index) => {
-      const x = values.map((_, bin) => locus.start + (bin + 0.5) * (locus.end - locus.start + 1) / values.length);
-      const baseline = rows[index];
-      return [
-        { type: "scatter", mode: "lines", x, y: x.map(() => baseline), hoverinfo: "skip", line: { color: "#a2aeb4", width: 1 } },
-        { type: "scatter", name, mode: "lines", x, y: values.map((v) => baseline + (v ?? 0) / max),
-          customdata: values, line: { color: TRACK_COLORS[name] ?? "#156b71", width: 1 }, fill: "tonexty",
-          hovertemplate: "%{x:,.0f} bp<br>%{customdata:.3f} CPM<extra>%{fullData.name}</extra>" },
-      ];
-    });
-    const blocks = (intervals, y, color) => intervals.map(([x0, x1]) => ({
-      type: "rect", x0, x1, y0: y - 0.10, y1: y + 0.10, fillcolor: color, line: { width: 0 },
-    }));
-    const geneY = 0.12;
-    const peakY = 0.57;
-    const shapes = [
-      { type: "line", x0: locus.geneStart, x1: locus.geneEnd, y0: geneY, y1: geneY, line: { color: "#31496a", width: 2 } },
-      ...blocks(locus.exons ?? [], geneY, "#31496a"),
-      ...blocks(locus.peaks ?? [], peakY, "#748794"),
-    ];
-    for (const link of locus.links ?? []) {
-      const x = Array.from({ length: 25 }, (_, index) => link[0] + (link[1] - link[0]) * index / 24);
-      traces.push({ type: "scatter", mode: "lines", x,
-        y: x.map((_, index) => peakY + 0.35 * Math.sin(Math.PI * index / 24)),
-        line: { color: "#a76b24", width: 1.5 }, name: "Peak–gene link" });
-    }
-    Plotly.react(ref.current, traces, {
-      height: 570, showlegend: false, hovermode: "closest", shapes,
-      margin: { l: 90, r: 18, t: 10, b: 55 },
-      xaxis: { range: range ?? [locus.start, locus.end], title: `${locus.chromosome} position (bp)`, tickformat: ",d", showgrid: false },
-      yaxis: { range: [-0.12, rows[0] + 1.1], fixedrange: true, showgrid: false, zeroline: false,
-        tickvals: [...rows.map((row) => row + 0.34), peakY, geneY],
-        ticktext: [...tracks.map(({ name }) => name), "ATAC peaks", locus.gene] },
-    }, { responsive: true, displaylogo: false, scrollZoom: true, toImageButtonOptions: { filename: `${locus.gene}-atac-coverage` } });
-  }, [locus, range]);
-
   return (
-    <section className="multiome-panel multiome-summary">
+    <section className="multiome-panel multiome-loci">
       <h2>Chromatin accessibility</h2>
+      <div className="multiome-tabs" aria-label="Accessibility view">
+        <button type="button" aria-pressed={view === "figure"} onClick={() => setView("figure")}>Figure 4 loci</button>
+        <button type="button" aria-pressed={view === "locus"} onClick={() => setView("locus")}>Single locus</button>
+      </div>
       <form className="multiome-controls" onSubmit={search}>
         <label>Gene, peak ID, or genomic interval
           <input list="multiome-loci" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -89,9 +205,40 @@ export default function LocusBrowser({ loci }) {
         <button type="submit" aria-label="Search locus" title="Search locus"><Search size={16} /></button>
       </form>
       {error && <p role="alert">{error}</p>}
-      <p>{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · Cell-type coverage (CPM) · Shared vertical scale</p>
-      {!locus.links?.length && <p>No peak–gene links in this locus export.</p>}
-      <div ref={ref} aria-label="ATAC locus coverage tracks" />
+      <div className="multiome-controls" aria-label="Coverage controls">
+        <label>Sample<select value={sample} onChange={(event) => setSample(event.target.value)}>
+          {coverage.samples.map((name) => <option key={name} value={name}>
+            {name === "Control" ? "mScarlet3 (control)" : name.replaceAll("_", "-")}
+          </option>)}
+        </select></label>
+        <label>Cell type<select value={cellType} onChange={(event) => setCellType(event.target.value)}>
+          <option value="">Default groups</option>
+          {TRACK_ORDER.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+        <button type="button" aria-label="Pan" title="Pan" aria-pressed={dragMode === "pan"} onClick={() => setDragMode("pan")}><Hand size={16} /></button>
+        <button type="button" aria-label="Box zoom" title="Box zoom" aria-pressed={dragMode === "zoom"} onClick={() => setDragMode("zoom")}><ZoomIn size={16} /></button>
+        <button type="button" aria-label="Reset view" title="Reset view" onClick={() => { setRange(null); setReset(reset + 1); }}><RotateCcw size={16} /></button>
+      </div>
+      <p>{coverage.assembly} · {coverage.cells.toLocaleString()} eligible ATAC cells · {coverage.binSize} bp bins</p>
+      <details>
+        <summary>Coverage normalization</summary>
+        <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks within a locus share a CPM scale.</p>
+        <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
+      </details>
+      {view === "figure" ? <>
+        <p>ATAC coverage (CPM) and SCT RNA expression. Coverage uses a shared scale within each locus.</p>
+        {!cellType && <p>Figure 4 comparison uses MG and MGPC. Intermediate is unavailable as a separate annotation.</p>}
+        <div className="multiome-locus-grid">{figureLoci.map((item) => (
+          <section key={item.gene} className="multiome-locus-panel">
+            <h3>{item.gene}</h3>
+            {renderTracks(item, true)}
+          </section>
+        ))}</div>
+      </> : <>
+        <p>{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · Cell-type pseudobulk coverage (CPM)</p>
+        {!locus.links?.length && <p>No peak–gene links in this locus export.</p>}
+        {renderTracks(locus)}
+      </>}
     </section>
   );
 }

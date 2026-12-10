@@ -5,6 +5,10 @@ import LocusBrowser from "./MultiomeLocus";
 
 const SAMPLE_COLORS = ["#006bac", "#e68a00", "#248560", "#a3508c"];
 const CLUSTER_COLORS = ["#006bac", "#43a5a1", "#a3508c", "#e68a00", "#c42342", "#687885", "#7967b3"];
+const CELL_TYPE_COLORS = {
+  MG: "#006bac", MGPC: "#43a5a1", AC: "#c42342", BC: "#7967b3", Rod: "#687885", Cones: "#e68a00",
+};
+const CELL_TYPE_ORDER = Object.keys(CELL_TYPE_COLORS);
 const RNA_COLORS = [[0, "#e9edf0"], [0.14, "#f7b79f"], [0.5, "#e64f36"], [1, "#981f22"]];
 const sampleLabel = (name) => name === "Control" ? "mScarlet3 (control)" : name.replaceAll("_", " ");
 
@@ -38,7 +42,7 @@ function Embedding({ label, assay, features, allCells, cells, selectedCell, onSe
       x: plotted.map((cell) => cell.x),
       y: plotted.map((cell) => cell.y),
       customdata: plotted.map((cell) => [cell.id, cell.group, cell[assay][feature], sampleLabel(cell.sample)]),
-      hovertemplate: "%{customdata[0]}<br>Cluster %{customdata[1]}<br>%{customdata[3]}<br>%{customdata[2]:.2f}<extra></extra>",
+      hovertemplate: "%{customdata[0]}<br>%{customdata[1]}<br>%{customdata[3]}<br>%{customdata[2]:.2f}<extra></extra>",
       marker: {
         size: 4,
         color: plotted.map((cell) => cell[assay][feature]),
@@ -85,7 +89,7 @@ function Embedding({ label, assay, features, allCells, cells, selectedCell, onSe
   );
 }
 
-function MotifDistribution({ cells, featureIndex, samples, groups }) {
+function MotifDistribution({ cells, featureIndex, samples, groups, groupLabel }) {
   const plotRef = useRef(null);
 
   useEffect(() => {
@@ -114,23 +118,23 @@ function MotifDistribution({ cells, featureIndex, samples, groups }) {
     Plotly.react(node, traces, {
       boxmode: "group",
       margin: { l: 62, r: 18, t: 22, b: 90 },
-      xaxis: { title: "WNN cluster", type: "category", categoryorder: "array", categoryarray: groups, showgrid: false },
+      xaxis: { title: groupLabel, type: "category", categoryorder: "array", categoryarray: groups, showgrid: false },
       yaxis: { title: "chromVAR z-score", zeroline: true, zerolinecolor: "#84929d", automargin: true },
       legend: { orientation: "h", y: -0.19 },
       showlegend: true,
     }, { responsive: true, displaylogo: false });
-  }, [cells, featureIndex, groups, samples]);
+  }, [cells, featureIndex, groups, groupLabel, samples]);
 
   return (
     <section className="multiome-panel">
-      <h2>Motif scores by cluster and sample</h2>
+      <h2>Motif scores by {groupLabel.toLowerCase()} and sample</h2>
       {!cells.length && <p>No cells match the selected filters.</p>}
       <div className="multiome-embedding" ref={plotRef} aria-label="chromVAR motif score distribution" />
     </section>
   );
 }
 
-function ExpressionSummary({ cells, genes, samples, groups }) {
+function ExpressionSummary({ cells, genes, samples, groups, groupLabel }) {
   const [kind, setKind] = useState("dot");
   const nodeRef = useRef(null);
 
@@ -153,7 +157,7 @@ function ExpressionSummary({ cells, genes, samples, groups }) {
         const detected = members.filter((cell) => cell.rna[index] > 0).length;
         return { gene, mean: sum / members.length, pct: 100 * detected / members.length };
       });
-      return [{ label: `Cluster ${group} / ${sampleLabel(sample)}`, count: members.length, values }];
+      return [{ label: `${group} / ${sampleLabel(sample)}`, count: members.length, values }];
     }));
     const labels = populations.map((population) => population.label);
     const points = populations.flatMap(({ label, count, values }) =>
@@ -191,7 +195,7 @@ function ExpressionSummary({ cells, genes, samples, groups }) {
 
   return (
     <section className="multiome-panel multiome-summary">
-      <h2>RNA expression by cluster and sample</h2>
+      <h2>RNA expression by {groupLabel.toLowerCase()} and sample</h2>
       <div className="multiome-tabs" aria-label="Expression summary type">
         <button type="button" aria-pressed={kind === "dot"} onClick={() => setKind("dot")}>Dot plot</button>
         <button type="button" aria-pressed={kind === "heatmap"} onClick={() => setKind("heatmap")}>Heatmap</button>
@@ -203,21 +207,22 @@ function ExpressionSummary({ cells, genes, samples, groups }) {
   );
 }
 
-function SampleOverview({ cells, allCells, samples, groups }) {
+function SampleOverview({ cells, allCells, samples, groups, groupLabel, groupBy }) {
   const plotRef = useRef(null);
   useEffect(() => {
     const node = plotRef.current;
     return () => Plotly.purge(node);
   }, []);
   useEffect(() => {
-    Plotly.react(plotRef.current, samples.map((sample, index) => {
-      const points = cells.filter((cell) => cell.sample === sample);
+    const categories = groupBy === "celltype" ? groups : samples;
+    Plotly.react(plotRef.current, categories.map((category, index) => {
+      const points = cells.filter((cell) => cell[groupBy === "celltype" ? "group" : "sample"] === category);
       return {
-        name: sampleLabel(sample), type: "scattergl", mode: "markers",
+        name: groupBy === "celltype" ? category : sampleLabel(category), type: "scattergl", mode: "markers",
         x: points.map((cell) => cell.x), y: points.map((cell) => cell.y),
-        text: points.map((cell) => `WNN cluster ${cell.group}`),
+        text: points.map((cell) => `${groupLabel}: ${cell.group}<br>${sampleLabel(cell.sample)}`),
         hovertemplate: "%{text}<extra>%{fullData.name}</extra>",
-        marker: { size: 4, color: SAMPLE_COLORS[index % SAMPLE_COLORS.length] },
+        marker: { size: 3, color: groupBy === "celltype" ? CELL_TYPE_COLORS[category] ?? "#84929d" : SAMPLE_COLORS[index % SAMPLE_COLORS.length] },
       };
     }), {
       margin: { l: 50, r: 20, t: 20, b: 65 },
@@ -225,7 +230,7 @@ function SampleOverview({ cells, allCells, samples, groups }) {
       yaxis: { title: "WNN UMAP 2", range: axisRange(allCells, "y"), showgrid: false, zeroline: false },
       legend: { orientation: "h", y: -0.16, itemclick: false, itemdoubleclick: false },
     }, { responsive: true, displaylogo: false, displayModeBar: false });
-  }, [cells, allCells, samples]);
+  }, [cells, allCells, samples, groups, groupLabel, groupBy]);
 
   const counts = samples.map((sample) => {
     const byGroup = new Map();
@@ -240,15 +245,15 @@ function SampleOverview({ cells, allCells, samples, groups }) {
   return (
     <div className="multiome-grid">
       <section className="multiome-panel">
-        <h2>UMAP by sample</h2>
-        <div className="multiome-embedding" ref={plotRef} aria-label="WNN UMAP colored by sample" />
+        <h2>UMAP by {groupBy === "celltype" ? "cell type" : "sample"}</h2>
+        <div className="multiome-embedding" ref={plotRef} aria-label="WNN overview UMAP" />
       </section>
       <section className="multiome-panel">
-        <h2>Cluster composition</h2>
-        <p>Percentages are within each visible sample in the review subset.</p>
+        <h2>{groupLabel} composition</h2>
+        <p>Percentages are within each visible sample.</p>
         <div className="multiome-counts">
           <table>
-            <thead><tr><th scope="col">WNN cluster</th>{samples.map((sample) =>
+            <thead><tr><th scope="col">{groupLabel}</th>{samples.map((sample) =>
               <th key={sample} scope="col">{sampleLabel(sample)}</th>)}</tr></thead>
             <tbody>{groups.filter((group) => counts.some((byGroup) => byGroup.has(group))).map((group, index) => (
               <tr key={group}>
@@ -259,7 +264,7 @@ function SampleOverview({ cells, allCells, samples, groups }) {
                   const fraction = total ? count / total : 0;
                   return <td key={sample}>
                     <span className="multiome-composition-bar" aria-hidden="true" style={{
-                      width: `${fraction * 100}%`, background: CLUSTER_COLORS[index % CLUSTER_COLORS.length],
+                    width: `${fraction * 100}%`, background: CELL_TYPE_COLORS[group] ?? CLUSTER_COLORS[index % CLUSTER_COLORS.length],
                     }} />
                     {format(count, total)}
                   </td>;
@@ -283,6 +288,7 @@ export default function MultiomePreview({ apiBase }) {
   const [motifIndex, setMotifIndex] = useState(0);
   const [error, setError] = useState(false);
   const [group, setGroup] = useState("");
+  const [groupPreference, setGroupBy] = useState("celltype");
   const [sample, setSample] = useState("");
   const [view, setView] = useState("overview");
   const [selectedCell, setSelectedCell] = useState(null);
@@ -302,8 +308,8 @@ export default function MultiomePreview({ apiBase }) {
           id: String(id),
           group: String(group),
           sample: String(sample),
-          x: Number(x),
-          y: Number(y),
+          x: -Number(x),
+          y: -Number(y),
         })),
       }))
       .catch(() => { if (!controller.signal.aborted) setError(true); });
@@ -316,11 +322,23 @@ export default function MultiomePreview({ apiBase }) {
       .catch(() => { if (!controller.signal.aborted) setAtacError(true); });
     return () => controller.abort();
   }, [apiBase]);
-  const groups = React.useMemo(() => [...new Set(data?.cells.map((cell) => cell.group))].sort((a, b) =>
-    a.localeCompare(b, undefined, { numeric: true })), [data]);
+  const hasCellTypes = Boolean(data?.cells.some((cell) => cell.celltype));
+  const groupBy = hasCellTypes ? groupPreference : "cluster";
+  const groupLabel = groupBy === "celltype" ? "Cell type" : "WNN cluster";
+  const allCells = React.useMemo(() => groupBy === "celltype"
+    ? data?.cells.map((cell) => ({ ...cell, group: cell.celltype || "Unassigned" }))
+    : data?.cells, [data, groupBy]);
+  const groups = React.useMemo(() => {
+    const values = [...new Set(allCells?.map((cell) => cell.group))];
+    if (groupBy === "celltype") {
+      return [...CELL_TYPE_ORDER.filter((name) => values.includes(name)),
+        ...values.filter((name) => !CELL_TYPE_ORDER.includes(name))];
+    }
+    return values.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [allCells, groupBy]);
   const samples = React.useMemo(() => [...new Set(data?.cells.map((cell) => cell.sample))].sort(), [data]);
-  const cells = React.useMemo(() => data?.cells.filter((cell) =>
-    (!group || cell.group === group) && (!sample || cell.sample === sample)), [data, group, sample]);
+  const cells = React.useMemo(() => allCells?.filter((cell) =>
+    (!group || cell.group === group) && (!sample || cell.sample === sample)), [allCells, group, sample]);
   const activity = React.useMemo(() => {
     if (!data || !atac?.activity?.length) return null;
     const rows = atac.activity.filter((row) => data.features.rna.includes(row.gene));
@@ -329,11 +347,11 @@ export default function MultiomePreview({ apiBase }) {
     return {
       method: atac.activityMethod,
       genes: rows.map((row) => row.gene),
-      cells: data.cells.map((cell) => ({
+      cells: allCells.map((cell) => ({
         ...cell, activity: rows.map((row) => row.values[indices.get(cell.id)]),
       })),
     };
-  }, [atac, data]);
+  }, [atac, data, allCells]);
   const activeGene = activity?.genes.includes(gene) ? gene : activity?.genes[0];
   const activityCells = React.useMemo(() => activity?.cells.filter((cell) =>
     (!group || cell.group === group) && (!sample || cell.sample === sample)), [activity, group, sample]);
@@ -368,9 +386,15 @@ export default function MultiomePreview({ apiBase }) {
             {samples.map((name) => <option key={name} value={name}>{sampleLabel(name)}</option>)}
           </select>
         </label>
-        <label>WNN cluster
+        {hasCellTypes && <label>Group by
+          <select value={groupBy} onChange={(event) => { setGroupBy(event.target.value); setGroup(""); setSelectedCell(null); }}>
+            <option value="cluster">WNN cluster</option>
+            <option value="celltype">Cell type</option>
+          </select>
+        </label>}
+        <label>{groupLabel}
           <select value={group} onChange={(event) => { setGroup(event.target.value); setSelectedCell(null); }}>
-            <option value="">All clusters</option>
+            <option value="">All {groupBy === "celltype" ? "cell types" : "clusters"}</option>
             {groups.map((name) => <option key={name}>{name}</option>)}
           </select>
         </label>
@@ -378,20 +402,20 @@ export default function MultiomePreview({ apiBase }) {
         {(view === "activity" || view === "motifs") && selectedCell && <button type="button" onClick={() => setSelectedCell(null)}>Clear {selectedCell.toLowerCase()}</button>}
       </div>}
       {view === "overview" ? (
-        <SampleOverview cells={cells} allCells={data.cells} samples={samples} groups={groups} />
+        <SampleOverview cells={cells} allCells={allCells} samples={samples} groups={groups} groupLabel={groupLabel} groupBy={groupBy} />
       ) : view === "activity" ? activity ? <>
         <div className="multiome-grid">
-          <Embedding label="RNA expression (SCT)" assay="rna" features={data.features.rna} allCells={data.cells} cells={cells} selectedCell={selectedCell} onSelect={setSelectedCell} featureIndex={data.features.rna.indexOf(activeGene)} />
+          <Embedding label="RNA expression (SCT)" assay="rna" features={data.features.rna} allCells={allCells} cells={cells} selectedCell={selectedCell} onSelect={setSelectedCell} featureIndex={data.features.rna.indexOf(activeGene)} />
           <Embedding label={activity.method === "peak-overlap" ? "ATAC peak accessibility (gene activity proxy)" : "ATAC gene activity (promoter and gene body)"} assay="activity" features={activity.genes} allCells={activity.cells} cells={activityCells} selectedCell={selectedCell} onSelect={setSelectedCell} featureIndex={activity.genes.indexOf(activeGene)} />
         </div>
-        <ExpressionSummary cells={cells} genes={data.features.rna} samples={samples} groups={groups} />
+        <ExpressionSummary cells={cells} genes={data.features.rna} samples={samples} groups={groups} groupLabel={groupLabel} />
       </> : <p>{atac || atacError ? "ATAC gene activity export is unavailable." : "Loading ATAC gene activity..."}</p>
-      : view === "coverage" ? atac?.loci?.length
-        ? <LocusBrowser loci={atac.loci} />
-        : <p>{atac || atacError ? "Accessibility track export is unavailable." : "Loading accessibility tracks..."}</p>
+      : view === "coverage" ? atac?.coverage?.source === "ATAC fragment ends" && atac.loci?.length
+        ? <LocusBrowser loci={atac.loci} coverage={atac.coverage} expressionByGene={atac.locusExpression} cells={data.cells} genes={data.features.rna} />
+        : <p>{atac || atacError ? "A verified accessibility track export is required." : "Loading accessibility tracks..."}</p>
       : <div className="multiome-grid">
-        <Embedding label="chromVAR motif activity" assay="motif" features={data.features.motif} allCells={data.cells} cells={cells} selectedCell={selectedCell} onSelect={setSelectedCell} featureIndex={motifIndex} />
-        <MotifDistribution cells={cells} featureIndex={motifIndex} samples={samples} groups={groups} />
+        <Embedding label="chromVAR motif activity" assay="motif" features={data.features.motif} allCells={allCells} cells={cells} selectedCell={selectedCell} onSelect={setSelectedCell} featureIndex={motifIndex} />
+        <MotifDistribution cells={cells} featureIndex={motifIndex} samples={samples} groups={groups} groupLabel={groupLabel} />
       </div>}
       </>}
     </main>
