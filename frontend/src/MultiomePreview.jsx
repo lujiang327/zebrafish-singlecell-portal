@@ -285,6 +285,8 @@ export default function MultiomePreview({ apiBase }) {
   const [atac, setAtac] = useState(null);
   const [atacError, setAtacError] = useState(false);
   const [gene, setGene] = useState("Ascl1");
+  const [geneQuery, setGeneQuery] = useState("Ascl1");
+  const [geneError, setGeneError] = useState("");
   const [motifIndex, setMotifIndex] = useState(0);
   const [error, setError] = useState(false);
   const [group, setGroup] = useState("");
@@ -353,6 +355,18 @@ export default function MultiomePreview({ apiBase }) {
     };
   }, [atac, data, allCells]);
   const activeGene = activity?.genes.includes(gene) ? gene : activity?.genes[0];
+  const findGene = (term) => activity?.genes.find((name) => name.toLowerCase() === term.trim().toLowerCase());
+  function chooseGene() {
+    const term = geneQuery.trim();
+    const match = findGene(term);
+    if (match) {
+      setGene(match);
+      setGeneQuery(match);
+      setGeneError("");
+    } else if (term) {
+      setGeneError(`${term} is not in this export. Available genes: ${activity.genes.join(", ")}.`);
+    }
+  }
   const activityCells = React.useMemo(() => activity?.cells.filter((cell) =>
     (!group || cell.group === group) && (!sample || cell.sample === sample)), [activity, group, sample]);
   return (
@@ -371,9 +385,15 @@ export default function MultiomePreview({ apiBase }) {
       </div>
       {view !== "coverage" && <div className="multiome-controls">
         {view === "activity" && activity && <label>Gene
-          <select value={activeGene} onChange={(event) => setGene(event.target.value)}>
-            {activity.genes.map((name) => <option key={name}>{name}</option>)}
-          </select>
+          <input list="multiome-activity-genes" value={geneQuery} placeholder="Type a gene"
+            onChange={(event) => {
+              setGeneQuery(event.target.value);
+              const match = findGene(event.target.value);
+              if (match) { setGene(match); setGeneError(""); }
+            }}
+            onKeyDown={(event) => { if (event.key === "Enter") chooseGene(); }}
+            onBlur={chooseGene} />
+          <datalist id="multiome-activity-genes">{activity.genes.map((name) => <option key={name} value={name} />)}</datalist>
         </label>}
         {view === "motifs" && <label>Motif
           <select value={motifIndex} onChange={(event) => setMotifIndex(Number(event.target.value))}>
@@ -401,6 +421,7 @@ export default function MultiomePreview({ apiBase }) {
         <span>{cells.length.toLocaleString()} visible cells</span>
         {(view === "activity" || view === "motifs") && selectedCell && <button type="button" onClick={() => setSelectedCell(null)}>Clear {selectedCell.toLowerCase()}</button>}
       </div>}
+      {view === "activity" && geneError && <p role="alert">{geneError}</p>}
       {view === "overview" ? (
         <SampleOverview cells={cells} allCells={allCells} samples={samples} groups={groups} groupLabel={groupLabel} groupBy={groupBy} />
       ) : view === "activity" ? activity ? <>

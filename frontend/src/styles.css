@@ -1024,6 +1024,7 @@ select {
 
 .multiome-controls select,
 .multiome-panel select,
+.multiome-controls input,
 .multiome-controls button {
   min-height: 36px;
   padding: 5px 9px;

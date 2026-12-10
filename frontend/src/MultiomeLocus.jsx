@@ -58,10 +58,18 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
           visible: false, fixedrange: true,
         };
         traces.push({
-          type: "violin", name, orientation: "h", side: "positive", spanmode: "hard",
+          type: "violin", name, orientation: "h", side: "both", spanmode: "hard",
           xaxis: "x2", yaxis: `y${axis}`, x: values, y: values.map(() => 0), points: false,
           width: 0.8, fillcolor: TRACK_COLORS[name], line: { color: TRACK_COLORS[name], width: 1 },
           hoverinfo: "x+name",
+        });
+        const detected = values.filter((value) => value > 0).length / values.length;
+        expressionAnnotations.push({
+          xref: "paper", yref: "paper", x: 1, y: coverageAxes[`yaxis${index + 2}`].domain[1],
+          xanchor: "right", yanchor: "top", showarrow: false, bgcolor: "rgba(255,255,255,0.8)",
+          text: `${(100 * detected).toFixed(detected > 0 && detected < 0.001 ? 2 : 1)}%`,
+          hovertext: `${name}: ${(100 * detected).toFixed(2)}% of ${values.length.toLocaleString()} cells have nonzero SCT RNA`,
+          font: { size: 10, color: TRACK_COLORS[name] ?? "#156b71" },
         });
       });
       coverageAxes.xaxis2 = {
@@ -146,17 +154,31 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   const [dragMode, setDragMode] = useState("pan");
   const [reset, setReset] = useState(0);
   const selectedLoci = SELECTED_LOCI.map((gene) => loci.find((item) => item.gene === gene)).filter(Boolean);
+  // RNA values by sample, gene and cell type. Locus genes without per-cell RNA come grouped by cell type
+  // in the embedding's cell order, so they are matched back to cells to recover each cell's sample.
   const expression = useMemo(() => {
-    const available = {};
+    const result = {};
+    const push = (key, gene, name, value) => ((((result[key] ??= {})[gene] ??= {})[name] ??= []).push(value));
+    const typed = cells.filter((cell) => cell.celltype);
+    const members = {};
+    for (const cell of typed) (members[cell.celltype] ??= []).push(cell);
     genes.forEach((gene, index) => {
-      const groups = {};
-      for (const cell of cells) {
-        if (!cell.celltype) continue;
-        (groups[cell.celltype] ??= []).push(cell.rna[index]);
+      if (expressionByGene?.[gene]) return;
+      for (const cell of typed) {
+        push("All samples", gene, cell.celltype, cell.rna[index]);
+        push(cell.sample, gene, cell.celltype, cell.rna[index]);
       }
-      available[gene] = groups;
     });
-    return { ...available, ...expressionByGene };
+    for (const [gene, byType] of Object.entries(expressionByGene ?? {})) {
+      for (const [name, values] of Object.entries(byType)) {
+        const aligned = members[name]?.length === values.length;
+        values.forEach((value, index) => {
+          push("All samples", gene, name, value);
+          if (aligned) push(members[name][index].sample, gene, name, value);
+        });
+      }
+    }
+    return result;
   }, [cells, expressionByGene, genes]);
 
   function tracksFor(item, compact) {
@@ -167,7 +189,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   function renderTracks(item, compact = false) {
     const tracks = tracksFor(item, compact);
     if (!tracks.length) return <p>No eligible cells in this group.</p>;
-    const rna = sample === "All samples" ? expression[item.gene] : undefined;
+    const rna = expression[sample]?.[item.gene];
     return <CoveragePlot key={`${item.gene}:${reset}`} locus={item} expression={rna}
       tracks={tracks} binSize={coverage.binSize} compact={compact} dragMode={dragMode}
       range={compact ? undefined : range} />;
@@ -227,7 +249,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
       </details>
       {view === "selected" ? <>
-        <p>ATAC coverage (CPM) and SCT RNA expression. Coverage uses a shared scale within each locus.</p>
+        <p>ATAC coverage (CPM) and SCT RNA expression for the selected sample. Coverage uses a shared scale within each locus. Percentages show cells with nonzero RNA.</p>
         <div className="multiome-locus-grid">{selectedLoci.map((item) => (
           <section key={item.gene} className="multiome-locus-panel">
             <h3>{item.gene}</h3>
@@ -235,7 +257,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
           </section>
         ))}</div>
       </> : <>
-        <p>{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · Cell-type pseudobulk coverage (CPM)</p>
+        <p>{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · Cell-type pseudobulk coverage (CPM) · SCT RNA percentages show cells with nonzero expression</p>
         {!locus.links?.length && <p>No peak–gene links in this locus export.</p>}
         {renderTracks(locus)}
       </>}
