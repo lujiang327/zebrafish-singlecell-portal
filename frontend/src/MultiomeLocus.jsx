@@ -6,8 +6,8 @@ const TRACK_COLORS = {
   MG: "#006bac", MGPC: "#43a5a1", AC: "#c42342", BC: "#7967b3", Rod: "#687885", Cones: "#e68a00",
 };
 const TRACK_ORDER = Object.keys(TRACK_COLORS);
-const FIGURE_LOCI = ["Hes1", "Neurog2", "Ascl1", "Insm1", "Neurod1", "Atoh7"];
-const FIGURE_GROUPS = ["MG", "Intermediate", "MGPC"];
+const SELECTED_LOCI = ["Hes1", "Neurog2", "Ascl1", "Insm1", "Neurod1", "Atoh7"];
+const SELECTED_LOCUS_GROUPS = ["MG", "Intermediate", "MGPC"];
 
 function CoveragePlot({ locus, range, expression, tracks, binSize, compact = false, dragMode }) {
   const ref = useRef(null);
@@ -34,7 +34,7 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
       coverageAxes[`yaxis${id}`] = {
         domain: [top - rowHeight + 0.022, top - 0.012], anchor: "x",
         range: [0, max], fixedrange: true, showgrid: false,
-        tickvals: [0, max / 2, max], tickformat: ".3~g", tickfont: { size: 10 },
+        tickvals: compact ? [max / 2, max] : [0, max / 2, max], tickformat: ".3~g", tickfont: { size: 10 },
         zeroline: true, zerolinecolor: "#a2aeb4",
       };
       return {
@@ -113,13 +113,14 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
       height: compact ? tracks.length * 72 + 110 : tracks.length * 85 + 150,
       showlegend: false, hovermode: "closest", shapes, barmode: "overlay",
       dragmode: dragMode, uirevision: `${locus.gene}:${range?.join(":") ?? "full"}`,
-      margin: { l: compact ? 58 : 105, r: 18, t: 28, b: 42 },
+      margin: { l: compact ? 84 : 150, r: 18, t: 28, b: 42 },
       xaxis: { anchor: "free", position: 0, domain: [0, hasExpression ? 0.74 : 1], range: range ?? [locus.start, locus.end],
         minallowed: locus.start, maxallowed: locus.end,
         title: compact ? locus.chromosome : `${locus.chromosome} position (bp)`, tickformat: ",d",
         nticks: compact ? 3 : 7, tickfont: { size: 10 }, showgrid: false },
       yaxis: { domain: [0, annotationHeight - 0.02], range: [-0.12, 1], fixedrange: true, showgrid: false, zeroline: false,
-        tickvals: [peakY, geneY], ticktext: ["Peaks", `${locus.gene} (${locus.strand ?? "?"})`] },
+        tickvals: [peakY, geneY], ticktext: ["Peaks", `${locus.gene} (${locus.strand ?? "?"})`],
+        tickfont: { size: compact ? 10 : 12 } },
       ...coverageAxes,
       annotations: [...tracks.map(({ name, cells }, index) => ({
         xref: "paper", yref: "paper", x: compact ? 0.015 : 0, xshift: compact ? 0 : -42,
@@ -135,7 +136,7 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
 
 export default function LocusBrowser({ loci, coverage, expressionByGene, cells, genes }) {
   const initial = loci.find(({ gene }) => gene === "Ascl1") ?? loci[0];
-  const [view, setView] = useState("figure");
+  const [view, setView] = useState("selected");
   const [locus, setLocus] = useState(initial);
   const [range, setRange] = useState(null);
   const [query, setQuery] = useState(initial.gene);
@@ -144,7 +145,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   const [cellType, setCellType] = useState("");
   const [dragMode, setDragMode] = useState("pan");
   const [reset, setReset] = useState(0);
-  const figureLoci = FIGURE_LOCI.map((gene) => loci.find((item) => item.gene === gene)).filter(Boolean);
+  const selectedLoci = SELECTED_LOCI.map((gene) => loci.find((item) => item.gene === gene)).filter(Boolean);
   const expression = useMemo(() => {
     const available = {};
     genes.forEach((gene, index) => {
@@ -159,7 +160,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   }, [cells, expressionByGene, genes]);
 
   function tracksFor(item, compact) {
-    const order = cellType ? [cellType] : compact ? FIGURE_GROUPS : TRACK_ORDER;
+    const order = cellType ? [cellType] : compact ? SELECTED_LOCUS_GROUPS : TRACK_ORDER;
     return order.flatMap((name) => item.tracks.filter((track) => track.name === name && track.sample === sample));
   }
 
@@ -194,7 +195,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
     <section className="multiome-panel multiome-loci">
       <h2>Chromatin accessibility</h2>
       <div className="multiome-tabs" aria-label="Accessibility view">
-        <button type="button" aria-pressed={view === "figure"} onClick={() => setView("figure")}>Figure 4 loci</button>
+        <button type="button" aria-pressed={view === "selected"} onClick={() => setView("selected")}>Selected loci</button>
         <button type="button" aria-pressed={view === "locus"} onClick={() => setView("locus")}>Single locus</button>
       </div>
       <form className="multiome-controls" onSubmit={search}>
@@ -225,10 +226,9 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks within a locus share a CPM scale.</p>
         <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
       </details>
-      {view === "figure" ? <>
+      {view === "selected" ? <>
         <p>ATAC coverage (CPM) and SCT RNA expression. Coverage uses a shared scale within each locus.</p>
-        {!cellType && <p>Figure 4 comparison uses MG and MGPC. Intermediate is unavailable as a separate annotation.</p>}
-        <div className="multiome-locus-grid">{figureLoci.map((item) => (
+        <div className="multiome-locus-grid">{selectedLoci.map((item) => (
           <section key={item.gene} className="multiome-locus-panel">
             <h3>{item.gene}</h3>
             {renderTracks(item, true)}
