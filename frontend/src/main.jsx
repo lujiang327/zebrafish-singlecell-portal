@@ -21,7 +21,7 @@ const STUDIES = [
     defaultDatasetId: "full-cell-types",
     datasetIds: ["full-cell-types", "ac-subtypes", "bc-subtypes", "rgc-subtypes"],
     description:
-      "Interactive exploration of zebrafish retinal cell types and amacrine, bipolar, and retinal ganglion cell subtypes.",
+      "Single-cell RNA-seq of adult zebrafish retinas under control, light damage (LD), and NMDA-induced injury. Explore interactive UMAPs, gene expression, and comparisons across retinal cell types, amacrine, bipolar, and retinal ganglion cell subtypes, and injury conditions.",
   },
   {
     id: "neurog2-retinal-reprogramming",
@@ -32,7 +32,7 @@ const STUDIES = [
     defaultDatasetId: "neurog2-reprogramming",
     datasetIds: ["neurog2-reprogramming"],
     description:
-      "Single-cell analysis of AAV Neurog2-9SA-mediated reprogramming of Müller glia into retinal neurons.",
+      "Single-cell transcriptomic and multiomic (RNA + ATAC) data from Neurog2-mediated Müller glia reprogramming in the mouse retina. Explore gene expression, cell-type distributions, chromatin accessibility, genomic coverage tracks, and transcription factor motif activity across experimental conditions.",
   },
 ];
 

@@ -140,6 +140,21 @@ python scripts/neurog2-multiome/build_features_h5.py /private/tmp/neurog2-portal
   /private/tmp/neurog2-features.h5
 ```
 
+### Build The Neurog2 Locus Windows
+
+The accessibility tracks cover each exported gene plus 250 kb on either side, so the browser can pan to nearby regions and draw neighbouring genes and peaks. Export the wide windows on a Great Lakes compute node (set `FLANK` to change the 250 kb flank), copy them back, and merge them into the ATAC export:
+
+```bash
+ssh greatlakes 'srun --account=thahoang0 --partition=standard --time=01:00:00 --mem=48G --cpus-per-task=2 \
+  /nfs/turbo/umms-thahoang/sherine/miniconda/envs/seurat5/bin/Rscript --vanilla -' \
+  < scripts/neurog2-multiome/export_locus_windows.R
+rsync -avP greatlakes:neurog2-portal-export/locus_windows.json /private/tmp/neurog2-portal-export/
+python scripts/neurog2-multiome/build_locus_windows.py /private/tmp/neurog2-portal-export/locus_windows.json \
+  /private/tmp/neurog2-atac-review.json
+```
+
+The merge stops unless every existing track, recomputed from the new counts over its old window, matches the current values. The old window stays as each gene's default view.
+
 ### Enable Neurog2 Multiome In Production
 
 The Accessibility tracks view uses 100 bp bins counted from the verified study ATAC fragments for all 17,278 eligible cells. CPM is the bin's fragment-end count per million genome-wide ends for the selected sample and cell type. Pooled tracks combine raw counts and denominators before normalizing. The reference is mouse mm10 (GRCm38) with the study's mScarlet3 sequence. The exported peak intervals and exon models use 1-based inclusive coordinates. The browser requires the fragment-based export and rejects the obsolete BigWig summary, which repeated coverage arrays across loci.

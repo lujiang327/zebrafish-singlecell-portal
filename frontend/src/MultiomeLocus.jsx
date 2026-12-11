@@ -9,8 +9,30 @@ const TRACK_ORDER = Object.keys(TRACK_COLORS);
 const SELECTED_LOCI = ["Hes1", "Neurog2", "Ascl1", "Insm1", "Neurod1", "Atoh7"];
 const SELECTED_LOCUS_GROUPS = ["MG", "Intermediate", "MGPC"];
 
+const formatBp = (value) => Math.round(value).toLocaleString();
+const formatSpan = (bp) => bp >= 1e6 ? `${(bp / 1e6).toFixed(2)} Mb` : bp >= 1e3 ? `${(bp / 1e3).toFixed(1)} kb` : `${Math.round(bp)} bp`;
+
+// CPM per 100 bp bin. Wide exports store integer fragment-end counts; older exports store CPM values.
+export const trackValues = (track) => track.values ?? track.counts.map((count) => count * 1_000_000 / track.totalEnds);
+
+// Genes in the window (wide exports), or the locus gene alone (older exports).
+function windowGenes(locus) {
+  const genes = locus.genes?.length ? locus.genes : [{ name: locus.gene, strand: locus.strand,
+    start: locus.geneStart, end: locus.geneEnd, exons: locus.exons ?? [] }];
+  return [...genes].sort((a, b) => a.start - b.start);
+}
+
+// Clamp a view to the exported window, keeping its width where possible.
+function clampView([start, end], locus) {
+  const width = Math.min(end - start, locus.end - locus.start);
+  const left = Math.min(Math.max(start, locus.start), locus.end - width);
+  return [left, left + width];
+}
+
 function CoveragePlot({ locus, range, expression, tracks, binSize, compact = false, dragMode }) {
   const ref = useRef(null);
+  const defaultView = locus.view ?? [locus.start, locus.end];
+  const [view, setView] = useState(() => clampView(range ?? defaultView, locus));
 
   useEffect(() => {
     const node = ref.current;
@@ -18,30 +40,45 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
   }, []);
 
   useEffect(() => {
+    const node = ref.current;
+    const [viewStart, viewEnd] = view;
     const hasExpression = tracks.some(({ name }) => expression?.[name]?.length);
-    const max = Math.max(0.001, ...tracks.flatMap(({ values }) => values.filter(Number.isFinite)));
-    const annotationHeight = 0.18;
+    // One CPM scale shared by all tracks, fitted to the bins in view.
+    const firstBin = Math.max(0, Math.floor((viewStart - locus.start) / binSize));
+    const lastBin = Math.ceil((viewEnd - locus.start) / binSize);
+    const max = Math.max(0.001, ...tracks.flatMap(({ values }) => values.slice(firstBin, lastBin + 1).filter(Number.isFinite)));
+    const geneList = windowGenes(locus);
+    // Stack overlapping genes (including room for their labels) into lanes.
+    const pad = (viewEnd - viewStart) * 0.06;
+    const laneEnds = [];
+    const lanes = geneList.map((gene) => {
+      let lane = laneEnds.findIndex((laneEnd) => gene.start > laneEnd + pad);
+      if (lane < 0) lane = laneEnds.length;
+      laneEnds[lane] = Math.max(gene.end, gene.start + pad);
+      return Math.min(lane, 2);
+    });
+    const laneCount = Math.max(1, Math.min(3, laneEnds.length));
+    const annotationHeight = compact ? 0.19 + 0.06 * laneCount : 0.13 + 0.06 * laneCount;
     const rowHeight = (1 - annotationHeight) / tracks.length;
     const coverageAxes = {};
     const traces = tracks.map(({ name, values }, index) => {
-      const intervals = values.map((_, bin) => {
-        const start = locus.start + bin * binSize;
-        return [start, Math.min(start + binSize - 1, locus.end)];
-      });
-      const x = intervals.map(([start, end]) => (start + end) / 2);
+      // Step outline: each bin is flat from its start to the next bin's start.
+      const x = values.map((_, bin) => locus.start + bin * binSize);
+      x.push(Math.min(locus.start + values.length * binSize, locus.end + 1));
+      const y = [...values, values[values.length - 1] ?? 0];
       const id = index + 2;
       const top = 1 - index * rowHeight;
       coverageAxes[`yaxis${id}`] = {
         domain: [top - rowHeight + 0.022, top - 0.012], anchor: "x",
-        range: [0, max], fixedrange: true, showgrid: false,
+        range: [0, max * 1.04], fixedrange: true, showgrid: false,
         tickvals: compact ? [max / 2, max] : [0, max / 2, max], tickformat: ".3~g", tickfont: { size: 10 },
         zeroline: true, zerolinecolor: "#a2aeb4",
       };
+      const color = TRACK_COLORS[name] ?? "#156b71";
       return {
-        type: "bar", name, x, y: values, yaxis: `y${id}`,
-        width: intervals.map(([start, end]) => end - start + 1),
-        marker: { color: TRACK_COLORS[name] ?? "#156b71", line: { width: 0 } },
-        customdata: intervals,
+        type: "scatter", mode: "lines", name, x, y, yaxis: `y${id}`,
+        line: { shape: "hv", width: 0.6, color }, fill: "tozeroy", fillcolor: color,
+        customdata: x.map((start) => [start, Math.min(start + binSize - 1, locus.end)]),
         hovertemplate: `${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<br>%{y:.4g} CPM<extra>%{fullData.name}</extra>`,
       };
     });
@@ -63,7 +100,21 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
           width: 0.8, fillcolor: TRACK_COLORS[name], line: { color: TRACK_COLORS[name], width: 1 },
           hoverinfo: "x+name",
         });
-        const detected = values.filter((value) => value > 0).length / values.length;
+        // Dots for expressing cells, so sparse genes stay visible when the violin collapses at zero.
+        // Large groups are thinned with an even stride; the jitter is deterministic so plots do not shimmer.
+        const expressing = values.filter((value) => value > 0);
+        const stride = Math.max(1, Math.ceil(expressing.length / 400));
+        const shown = expressing.filter((_, index) => index % stride === 0);
+        if (shown.length) {
+          traces.push({
+            type: "scatter", mode: "markers", name, xaxis: "x2", yaxis: `y${axis}`,
+            x: shown, y: shown.map((_, index) => (((index * 2654435761) % 1000) / 1000 - 0.5) * 0.7),
+            marker: { size: compact ? 3.5 : 4.5, color: TRACK_COLORS[name] ?? "#156b71", opacity: 0.75,
+              line: { color: "#ffffff", width: 0.4 } },
+            hovertemplate: `%{x:.3f} SCT<extra>${name}</extra>`,
+          });
+        }
+        const detected = expressing.length / values.length;
         expressionAnnotations.push({
           xref: "paper", yref: "paper", x: 1, y: coverageAxes[`yaxis${index + 2}`].domain[1],
           xanchor: "right", yanchor: "top", showarrow: false, bgcolor: "rgba(255,255,255,0.8)",
@@ -79,68 +130,122 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
       };
       expressionAnnotations.push({
         xref: "paper", yref: "paper", x: 1, y: 1, yshift: 13,
-        xanchor: "right", showarrow: false, text: "SCT RNA", font: { size: 11 },
+        xanchor: "right", showarrow: false, text: `SCT RNA · ${locus.gene}`, font: { size: 11 },
       });
     }
-    const geneY = 0.12;
-    const peakY = 0.57;
-    const shapes = [
-      { type: "line", xref: "x", yref: "y", layer: "below", x0: locus.geneStart, x1: locus.geneEnd,
-        y0: geneY, y1: geneY, line: { color: "#31496a", width: 2 } },
-    ];
-    const exonIntervals = [...(locus.exons ?? [])].sort((a, b) => a[0] - b[0]);
-    const direction = locus.strand === "-" ? "‹" : "›";
-    const strandMarks = [];
-    const markSpacing = Math.max(1, Math.ceil((locus.end - locus.start) / 32));
-    if (locus.strand === "+" || locus.strand === "-") {
-      for (let x = locus.geneStart + markSpacing / 2; x < locus.geneEnd; x += markSpacing) {
-        if (!exonIntervals.some(([start, end]) => x >= start && x <= end)) {
-          strandMarks.push({ x, y: geneY, xref: "x", yref: "y", text: direction,
-            showarrow: false, font: { color: "#31496a", size: 12 } });
+
+    // Annotation panel: peaks on top, then gene lanes. Lines use null gaps so each layer is one trace.
+    const peakY = 1.35;
+    const laneY = (lane) => 0.55 - lane * 0.5;
+    const segments = (intervals, y) => ({
+      x: intervals.flatMap(([a, b]) => [a, b, null]), y: intervals.flatMap(() => [y, y, null]),
+    });
+    const peaks = locus.peaks ?? [];
+    traces.push({ type: "scatter", mode: "lines", ...segments(peaks, peakY), xaxis: "x", yaxis: "y",
+      line: { color: "#748794", width: compact ? 6 : 8 }, hoverinfo: "skip", showlegend: false });
+    traces.push({ type: "scatter", mode: "markers", xaxis: "x", yaxis: "y",
+      x: peaks.map(([a, b]) => (a + b) / 2), y: peaks.map(() => peakY), customdata: peaks,
+      marker: { size: 10, opacity: 0 }, hovertemplate: `Called ATAC peak<br>${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<extra></extra>` });
+    const visible = geneList.map((gene, index) => ({ gene, lane: lanes[index] }))
+      .filter(({ gene }) => gene.end >= viewStart && gene.start <= viewEnd);
+    for (const primary of [false, true]) {
+      const group = visible.filter(({ gene }) => (gene.name === locus.gene) === primary);
+      if (!group.length) continue;
+      const color = primary ? "#1e3a5f" : "#8193a5";
+      const introns = segments(group.map(({ gene }) => [gene.start, gene.end]), 0);
+      introns.y = group.flatMap(({ lane }) => [laneY(lane), laneY(lane), null]);
+      traces.push({ type: "scatter", mode: "lines", ...introns, xaxis: "x", yaxis: "y",
+        line: { color, width: 1.5 }, hoverinfo: "skip" });
+      const exons = { x: [], y: [] };
+      for (const { gene, lane } of group) {
+        for (const [a, b] of gene.exons ?? []) exons.x.push(a, b, null), exons.y.push(laneY(lane), laneY(lane), null);
+      }
+      traces.push({ type: "scatter", mode: "lines", ...exons, xaxis: "x", yaxis: "y",
+        line: { color, width: compact ? 7 : 9 }, hoverinfo: "skip" });
+      // Strand arrows on the intron line, spaced for the current view.
+      const spacing = (viewEnd - viewStart) / 30;
+      const marks = { x: [], y: [], text: [] };
+      for (const { gene, lane } of group) {
+        if (gene.strand !== "+" && gene.strand !== "-") continue;
+        for (let x = Math.max(gene.start, viewStart) + spacing / 2; x < Math.min(gene.end, viewEnd); x += spacing) {
+          if ((gene.exons ?? []).some(([a, b]) => x >= a && x <= b)) continue;
+          marks.x.push(x); marks.y.push(laneY(lane)); marks.text.push(gene.strand === "-" ? "‹" : "›");
         }
       }
+      traces.push({ type: "scatter", mode: "text", ...marks, xaxis: "x", yaxis: "y", hoverinfo: "skip",
+        textfont: { color, size: 12 } });
+      // Labels sit above each gene, kept inside the view; hovering a label shows the gene span.
+      const margin = (viewEnd - viewStart) * 0.03;
+      traces.push({ type: "scatter", mode: "text", xaxis: "x", yaxis: "y",
+        x: group.map(({ gene }) => Math.min(Math.max((gene.start + gene.end) / 2, viewStart + margin), viewEnd - margin)),
+        y: group.map(({ lane }) => laneY(lane) + 0.3),
+        text: group.map(({ gene }) => gene.name),
+        customdata: group.map(({ gene }) => [gene.start, gene.end, gene.strand ?? "?"]),
+        textfont: { color, size: compact ? 10 : 11 }, cliponaxis: true,
+        hovertemplate: `%{text} (%{customdata[2]})<br>${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<extra></extra>` });
     }
-    function intervalTrack(intervals, y, color, label) {
-      return { type: "bar", x: intervals.map(([a, b]) => (a + b) / 2),
-        y: intervals.map(() => 0.2), base: y - 0.1,
-        width: intervals.map(([a, b]) => b - a + 1), customdata: intervals,
-        marker: { color, line: { width: 0 } }, xaxis: "x", yaxis: "y",
-        hovertemplate: `${label}<br>${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<extra></extra>` };
-    }
-    traces.push(
-      intervalTrack(exonIntervals, geneY, "#31496a", `${locus.gene} exon (${locus.strand})`),
-      intervalTrack(locus.peaks ?? [], peakY, "#748794", "Called ATAC peak"),
-    );
     for (const link of locus.links ?? []) {
       const x = Array.from({ length: 25 }, (_, index) => link[0] + (link[1] - link[0]) * index / 24);
       traces.push({ type: "scatter", mode: "lines", x,
-        y: x.map((_, index) => peakY + 0.35 * Math.sin(Math.PI * index / 24)),
+        y: x.map((_, index) => peakY - 0.4 * Math.sin(Math.PI * index / 24)),
         line: { color: "#a76b24", width: 1.5 }, name: "Peak–gene link" });
     }
-    plotReact(ref.current, traces, {
+    plotReact(node, traces, {
       ...PLOT_LOOK,
-      height: compact ? tracks.length * 72 + 110 : tracks.length * 85 + 150,
-      showlegend: false, hovermode: "closest", shapes, barmode: "overlay",
-      dragmode: dragMode, uirevision: `${locus.gene}:${range?.join(":") ?? "full"}`,
+      height: (compact ? tracks.length * 72 + 110 : tracks.length * 85 + 150) + (laneCount - 1) * 22,
+      showlegend: false, hovermode: "closest",
+      dragmode: dragMode, uirevision: locus.gene,
       margin: { l: compact ? 84 : 150, r: 18, t: compact ? 18 : 28, b: 42 },
-      xaxis: { anchor: "free", position: 0, domain: [0, hasExpression ? 0.74 : 1], range: range ?? [locus.start, locus.end],
+      xaxis: { anchor: "free", position: 0, domain: [0, hasExpression ? 0.74 : 1], range: view,
         minallowed: locus.start, maxallowed: locus.end,
         title: compact ? locus.chromosome : `${locus.chromosome} position (bp)`, tickformat: ",d",
         nticks: compact ? 3 : 7, tickfont: { size: 10 }, showgrid: false },
-      yaxis: { domain: [0, annotationHeight - 0.02], range: [-0.12, 1], fixedrange: true, showgrid: false, zeroline: false,
-        tickvals: [peakY, geneY], ticktext: ["Peaks", `${locus.gene} (${locus.strand ?? "?"})`],
-        tickfont: { size: compact ? 10 : 12 } },
+      yaxis: { domain: [0, annotationHeight - 0.02], range: [laneY(laneCount - 1) - 0.25, peakY + 0.25],
+        fixedrange: true, showgrid: false, zeroline: false,
+        tickvals: [peakY, laneY(0)], ticktext: ["Peaks", "Genes"], tickfont: { size: compact ? 10 : 12 } },
       ...coverageAxes,
       annotations: [...tracks.map(({ name, cells }, index) => ({
         xref: "paper", yref: "paper", x: compact ? 0.015 : 0, xshift: compact ? 0 : -42,
         y: 1 - (index + 0.23) * rowHeight, xanchor: compact ? "left" : "right", showarrow: false,
         text: `${name} · ${cells.toLocaleString()}`, bgcolor: "rgba(255,255,255,0.85)",
         font: { size: 11, color: TRACK_COLORS[name] ?? "#156b71" },
-      })), ...expressionAnnotations, ...strandMarks],
+      })), ...expressionAnnotations],
     }, { responsive: true, displaylogo: false, scrollZoom: !compact, toImageButtonOptions: { filename: `${locus.gene}-atac-coverage` } });
-  }, [binSize, compact, dragMode, expression, locus, range, tracks]);
 
-  return <div ref={ref} aria-label={`${locus.gene} ATAC locus coverage tracks`} />;
+    // Keep the view in state after drag, scroll or box zoom, so the scale, labels and buttons follow it.
+    const relayout = (event) => {
+      const next = event["xaxis.range"] ?? (event["xaxis.range[0]"] !== undefined
+        ? [event["xaxis.range[0]"], event["xaxis.range[1]"]]
+        : event["xaxis.autorange"] ? [locus.start, locus.end] : null);
+      if (next) setView((current) => {
+        const clamped = clampView([Number(next[0]), Number(next[1])], locus);
+        return Math.abs(clamped[0] - current[0]) < 1 && Math.abs(clamped[1] - current[1]) < 1 ? current : clamped;
+      });
+    };
+    node.on?.("plotly_relayout", relayout);
+    return () => node.removeListener?.("plotly_relayout", relayout);
+  }, [binSize, compact, dragMode, expression, locus, tracks, view]);
+
+  const width = view[1] - view[0];
+  const move = (fraction) => setView(clampView([view[0] + width * fraction, view[1] + width * fraction], locus));
+  const zoom = (factor) => {
+    const center = (view[0] + view[1]) / 2;
+    const next = Math.min(Math.max(width * factor, 2_000), locus.end - locus.start);
+    setView(clampView([center - next / 2, center + next / 2], locus));
+  };
+  return <>
+    {!compact && <div className="multiome-locus-nav" role="group" aria-label="Move along the genome">
+      <button type="button" onClick={() => move(-0.5)} disabled={view[0] <= locus.start} title="Move left by half a view">◀ Left</button>
+      <button type="button" onClick={() => zoom(2)} disabled={width >= locus.end - locus.start} title="Zoom out">−</button>
+      <span className="multiome-chip">{locus.chromosome}:{formatBp(view[0])}–{formatBp(view[1])} · {formatSpan(width)}</span>
+      <button type="button" onClick={() => zoom(0.5)} title="Zoom in">+</button>
+      <button type="button" onClick={() => move(0.5)} disabled={view[1] >= locus.end} title="Move right by half a view">Right ▶</button>
+      <button type="button" onClick={() => setView(clampView(defaultView, locus))}>Center on {locus.gene}</button>
+      <button type="button" onClick={() => setView([locus.start, locus.end])}>Whole window</button>
+      <span className="multiome-panel-status">Drag to pan · scroll to zoom</span>
+    </div>}
+    <div ref={ref} aria-label={`${locus.gene} ATAC locus coverage tracks`} />
+  </>;
 }
 
 export default function LocusBrowser({ loci, coverage, expressionByGene, cells, genes }) {
@@ -184,7 +289,8 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
 
   function tracksFor(item, compact) {
     const order = cellType ? [cellType] : compact ? SELECTED_LOCUS_GROUPS : TRACK_ORDER;
-    return order.flatMap((name) => item.tracks.filter((track) => track.name === name && track.sample === sample));
+    return order.flatMap((name) => item.tracks.filter((track) => track.name === name && track.sample === sample))
+      .map((track) => ({ ...track, values: trackValues(track) }));
   }
 
   function renderTracks(item, compact = false) {
@@ -196,21 +302,40 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
       range={compact ? undefined : range} />;
   }
 
+  // Every gene drawn in an exported window can be searched; neighbours open centred on themselves.
+  const neighbours = useMemo(() => {
+    const found = new Map();
+    for (const item of loci) {
+      for (const gene of item.genes ?? []) {
+        if (!found.has(gene.name.toLowerCase())) found.set(gene.name.toLowerCase(), { item, gene });
+      }
+    }
+    return found;
+  }, [loci]);
+
   function search(event) {
     event.preventDefault();
     const term = query.trim().replaceAll(",", "");
     const interval = /^(chr[^:\s-]+)[:-](\d+)[-:](\d+)$/i.exec(term);
-    const match = loci.find((item) => item.gene.toLowerCase() === term.toLowerCase()) ??
+    const own = loci.find((item) => item.gene.toLowerCase() === term.toLowerCase());
+    const neighbour = !own && neighbours.get(term.toLowerCase());
+    const match = own ?? neighbour?.item ??
       (interval && loci.find((item) => item.chromosome === interval[1] &&
         Number(interval[2]) >= item.start && Number(interval[3]) <= item.end &&
         Number(interval[2]) < Number(interval[3])));
     if (!match) {
-      setError("This gene or genomic interval is outside the exported loci.");
+      setError("This gene or genomic interval is outside the exported windows.");
       return;
     }
     setError("");
     setLocus(match);
-    setRange(interval ? [Number(interval[2]), Number(interval[3])] : null);
+    if (interval) setRange([Number(interval[2]), Number(interval[3])]);
+    else if (neighbour) {
+      const span = neighbour.gene.end - neighbour.gene.start;
+      const flank = Math.max(10_000, span * 0.4);
+      setRange([neighbour.gene.start - flank, neighbour.gene.end + flank]);
+    } else setRange(null);
+    setReset((value) => value + 1);
     setView("locus");
   }
 
@@ -228,7 +353,8 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
               <input list="multiome-loci" value={query} placeholder="Ascl1 or chr10:87480000-87500000"
                 onChange={(event) => setQuery(event.target.value)} /></span>
           </label>
-          <datalist id="multiome-loci">{loci.map(({ gene }) => <option key={gene} value={gene} />)}</datalist>
+          <datalist id="multiome-loci">{[...new Set([...loci.map(({ gene }) => gene),
+            ...[...neighbours.values()].map(({ gene }) => gene.name)])].map((name) => <option key={name} value={name} />)}</datalist>
           <button type="submit" className="multiome-primary">Go</button>
         </form>
         <label>Sample<select value={sample} onChange={(event) => setSample(event.target.value)}>
@@ -252,17 +378,17 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         <span className="multiome-chip">{sampleName(sample)}</span>
         <details>
           <summary>How coverage is normalized</summary>
-          <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks within a locus share a CPM scale.</p>
-          <p>Coordinates are 1-based and inclusive. The gene model combines annotated exons across transcripts. Arrows show the annotated strand. Zoom and pan are limited to the exported locus window.</p>
+          <p>CPM = fragment ends in a bin divided by all genome-wide fragment ends from that group, multiplied by one million. Two ends are counted per fragment record. The binning uses the original indexed ATAC fragments, with no interpolation or smoothing. Tracks in a plot share one CPM scale, fitted to the bins in view.</p>
+          <p>Coordinates are 1-based and inclusive. Gene models combine annotated exons across transcripts from the reference GTF. Arrows show the annotated strand. Zoom and pan are limited to the exported window around each gene.</p>
         </details>
       </div>
       {view === "selected" ? <>
-        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Coverage uses a shared scale within each locus. Percentages show cells with nonzero RNA.</p>
+        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Tracks in a panel share one scale, fitted to the region in view. Drag a panel to move along the genome. Percentages and dots show cells with nonzero RNA.</p>
         <div className="multiome-locus-grid">{selectedLoci.map((item) => (
           <section key={item.gene} className="multiome-panel multiome-locus-panel">
             <header className="multiome-panel-head">
               <h3>{item.gene}</h3>
-              <span className="multiome-chip">{item.chromosome}:{item.start.toLocaleString()}–{item.end.toLocaleString()}</span>
+              <span className="multiome-chip">{item.chromosome}:{(item.view ?? [item.start])[0].toLocaleString()}–{(item.view ?? [0, item.end])[1].toLocaleString()}</span>
             </header>
             {renderTracks(item, true)}
           </section>
@@ -270,8 +396,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
       </> : <section className="multiome-panel">
         <header className="multiome-panel-head">
           <h2>{locus.gene}</h2>
-          <span className="multiome-chip">{locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()}</span>
-          <span className="multiome-panel-status">Cell-type pseudobulk coverage (CPM) · SCT RNA percentages show cells with nonzero expression</span>
+          <span className="multiome-panel-status">Cell-type pseudobulk coverage (CPM) · exported window {locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · SCT RNA percentages show cells with nonzero expression</span>
         </header>
         {!locus.links?.length && <p className="multiome-note">No peak–gene links in this locus export.</p>}
         {renderTracks(locus)}

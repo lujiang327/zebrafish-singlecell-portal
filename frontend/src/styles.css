@@ -1383,6 +1383,36 @@ select {
   padding: 14px 14px 8px;
 }
 
+.multiome-locus-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+
+.multiome-locus-nav button {
+  min-height: 32px;
+  border: 1px solid #ccd6e1;
+  border-radius: 7px;
+  padding: 3px 11px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.multiome-locus-nav button:disabled {
+  color: #a3afbd;
+  cursor: default;
+  box-shadow: none;
+}
+
+.multiome-locus-nav .multiome-panel-status {
+  margin-left: auto;
+}
+
 @media (max-width: 760px) {
   .multiome-shell .study-header {
     flex-direction: column;
