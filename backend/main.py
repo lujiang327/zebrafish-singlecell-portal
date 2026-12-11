@@ -12,7 +12,7 @@ from typing import Any
 import anndata as ad
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from scipy import sparse
@@ -21,10 +21,10 @@ from uuid import UUID
 
 try:
     from backend.datasets import DATASETS, DEFAULT_DATASET_ID, dataset_for, public_dataset
-    from backend.visits import configured_store, reporter
+    from backend.visits import configured_store, lookup_location, open_city_database, reporter
 except ModuleNotFoundError:
     from datasets import DATASETS, DEFAULT_DATASET_ID, dataset_for, public_dataset
-    from visits import configured_store, reporter
+    from visits import configured_store, lookup_location, open_city_database, reporter
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,10 +44,16 @@ allow_all_origins = cors_origins == ["*"]
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.visits = None
+    app.state.city_database = None
     stop = threading.Event()
     worker = None
     if os.getenv("VISIT_TRACKING_ENABLED", "true").lower() == "true":
         app.state.visits = configured_store()
+        app.state.city_database = open_city_database()
+        if app.state.city_database is not None:
+            database_type = app.state.city_database.metadata().database_type.lower()
+            if database_type.startswith("dbip"):
+                app.state.visits.location_attribution = "IP Geolocation by DB-IP (https://db-ip.com)"
         titles = {item.get("study_id", "zebrafish-singlecell"): item.get("study_title", "Zebrafish Single-Cell Portal") for item in DATASETS}
         titles["study-list"] = "Study list"
         worker = threading.Thread(target=reporter, args=(app.state.visits, stop, titles), daemon=True)
@@ -58,6 +64,8 @@ async def lifespan(app: FastAPI):
         stop.set()
         if worker:
             await asyncio.to_thread(worker.join, 15)
+        if app.state.city_database is not None:
+            app.state.city_database.close()
 
 
 app = FastAPI(title="Zebrafish Single-Cell Portal API", lifespan=lifespan)
@@ -322,12 +330,16 @@ class PageView(BaseModel):
 
 
 @app.post("/api/views", status_code=204)
-def record_page_view(view: PageView):
+def record_page_view(view: PageView, request: Request):
     allowed = {item.get("study_id", "zebrafish-singlecell") for item in DATASETS} | {"study-list"}
     if view.page not in allowed:
         raise HTTPException(status_code=422, detail="Unknown study page")
     if app.state.visits is not None:
-        app.state.visits.record(view.page, str(view.visitor_id), str(view.event_id))
+        host = request.client.host if request.client else None
+        if os.getenv("VISIT_TRUST_NGINX") == "true":
+            host = request.headers.get("x-real-ip")
+        location = lookup_location(app.state.city_database, host)
+        app.state.visits.record(view.page, str(view.visitor_id), str(view.event_id), location=location)
 
 
 @app.get("/api/study")

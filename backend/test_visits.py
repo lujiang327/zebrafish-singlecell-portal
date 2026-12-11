@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
-from backend.visits import VisitStore, publish_ntfy
+from backend.visits import VisitStore, lookup_location, publish_ntfy
 
 
 class VisitTests(unittest.TestCase):
@@ -69,6 +69,29 @@ class VisitTests(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
         self.store.send_pending(send, {}, self.next_day)
         self.assertEqual(send.call_count, 2)
+
+    def test_notification_counts_locations_once_per_browser(self):
+        self.store.record("study-list", "alice", "1", self.now, location="Ann Arbor, US")
+        self.store.record("zebrafish-singlecell", "alice", "2", self.now, location="Detroit, US")
+        self.store.record("study-list", "bob", "3", self.now)
+        send = Mock()
+        self.store.send_pending(send, {}, self.next_day)
+        message = send.call_args.args[1]
+        self.assertIn("Ann Arbor, US - 1", message)
+        self.assertIn("Location unavailable - 1", message)
+        self.assertNotIn("Detroit, US", message)
+
+    def test_lookup_uses_city_or_country_and_skips_private_addresses(self):
+        reader = Mock()
+        reader.get.return_value = {"city": {"names": {"en": "Ann Arbor"}}, "country": {"iso_code": "US"}}
+        self.assertIsNone(lookup_location(reader, "192.168.0.1"))
+        reader.get.assert_not_called()
+        self.assertEqual(lookup_location(reader, "::ffff:8.8.8.8"), "Ann Arbor, US")
+        reader.get.assert_called_once_with("8.8.8.8")
+        reader.get.return_value = {"country": {"iso_code": "US"}}
+        self.assertEqual(lookup_location(reader, "8.8.8.8"), "US")
+        reader.get.return_value = None
+        self.assertIsNone(lookup_location(reader, "8.8.8.8"))
 
     def test_two_reporters_claim_one_delivery(self):
         self.store.record("study-list", "alice", "1", self.now)

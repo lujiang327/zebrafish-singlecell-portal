@@ -5,6 +5,7 @@ dist/
 .DS_Store
 .env
 data/analytics/
+data/geoip/
 data/public-multiome/
 
 # Large single-cell source files should usually stay out of git.

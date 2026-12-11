@@ -12,6 +12,8 @@ services:
       VISIT_TRACKING_ENABLED: ${VISIT_TRACKING_ENABLED:-true}
       VISIT_DB_PATH: /app/data/analytics/visits.sqlite3
       VISIT_TIMEZONE: ${VISIT_TIMEZONE:-America/Detroit}
+      VISIT_GEOIP_DB: /app/data/geoip/${VISIT_GEOIP_FILENAME:-DB-IP-City-Lite.mmdb}
+      VISIT_TRUST_NGINX: "true"
       NTFY_TOPIC_URL: ${NTFY_TOPIC_URL-https://ntfy.sh/lutest}
       NTFY_TOKEN: ${NTFY_TOKEN:-}
       MULTIOME_PUBLIC: "${MULTIOME_PUBLIC:-false}"
@@ -24,6 +26,7 @@ services:
       - ./data/processed:/app/data/processed:ro,Z
       - ./data/public-multiome:/app/data/public-multiome:ro,Z
       - analytics:/app/data/analytics
+      - ./data/geoip:/app/data/geoip:ro,Z
     expose:
       - "8000"
     healthcheck:
