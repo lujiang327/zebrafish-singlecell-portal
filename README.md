@@ -264,7 +264,9 @@ git pull --ff-only
 ./deploy/redeploy.sh --no-pull
 ```
 
-The redeployment script rebuilds the frontend and backend images, backs up the current processed data, stops the existing containers, preprocesses every registered dataset, starts the complete Docker Compose stack, and verifies the health endpoint.
+For code-only changes, `docker compose build --pull && docker compose up -d` is enough. Keep `--pull`: the frontend image follows the stable `nginx:1.30-alpine` branch, and pulling is how it picks up nginx security patches. Check the running version with `docker compose exec frontend nginx -v`.
+
+The redeployment script pulls fresh base images, rebuilds the frontend and backend images, backs up the current processed data, stops the existing containers, preprocesses every registered dataset, starts the complete Docker Compose stack, and verifies the health endpoint.
 
 If the script is not executable, run this once:
 

@@ -96,7 +96,7 @@ fi
 mkdir -p data/processed
 
 log "Building production images while the current site remains online"
-docker compose build
+docker compose build --pull
 
 timestamp="$(date '+%Y%m%d-%H%M%S')"
 backup_dir=""
