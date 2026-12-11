@@ -94,23 +94,29 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
           domain: coverageAxes[`yaxis${index + 2}`].domain, anchor: "x2", range: [-0.5, 0.5],
           visible: false, fixedrange: true,
         };
-        traces.push({
+        // SCT values are discrete (log of small counts), so a wider kernel keeps the outline smooth
+        // instead of tracing every step. A group with no expressing cells gets no violin, since the
+        // smoothed outline would suggest values above zero.
+        if (values.some((value) => value > 0)) traces.push({
           type: "violin", name, orientation: "h", side: "both", spanmode: "hard",
           xaxis: "x2", yaxis: `y${axis}`, x: values, y: values.map(() => 0), points: false,
+          bandwidth: Math.max(0.12, expressionMax * 0.07),
           width: 0.8, fillcolor: TRACK_COLORS[name], line: { color: TRACK_COLORS[name], width: 1 },
-          hoverinfo: "x+name",
+          opacity: 0.85, hoverinfo: "x+name",
         });
-        // Dots for expressing cells, so sparse genes stay visible when the violin collapses at zero.
-        // Large groups are thinned with an even stride; the jitter is deterministic so plots do not shimmer.
+        // Dots for expressing cells when they are a small minority, so sparse genes stay visible after
+        // the violin collapses at zero. Well-expressed groups keep the violin alone. Large groups are
+        // thinned with an even stride; the jitter is deterministic so plots do not shimmer.
         const expressing = values.filter((value) => value > 0);
-        const stride = Math.max(1, Math.ceil(expressing.length / 400));
-        const shown = expressing.filter((_, index) => index % stride === 0);
+        const sparse = expressing.length / values.length < 0.2;
+        const stride = Math.max(1, Math.ceil(expressing.length / 300));
+        const shown = sparse ? expressing.filter((_, index) => index % stride === 0) : [];
         if (shown.length) {
           traces.push({
             type: "scatter", mode: "markers", name, xaxis: "x2", yaxis: `y${axis}`,
             x: shown, y: shown.map((_, index) => (((index * 2654435761) % 1000) / 1000 - 0.5) * 0.7),
-            marker: { size: compact ? 3.5 : 4.5, color: TRACK_COLORS[name] ?? "#156b71", opacity: 0.75,
-              line: { color: "#ffffff", width: 0.4 } },
+            marker: { size: compact ? 3 : 4, color: TRACK_COLORS[name] ?? "#156b71", opacity: 0.6,
+              line: { color: "#ffffff", width: 0.3 } },
             hovertemplate: `%{x:.3f} SCT<extra>${name}</extra>`,
           });
         }
@@ -383,7 +389,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         </details>
       </div>
       {view === "selected" ? <>
-        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Tracks in a panel share one scale, fitted to the region in view. Drag a panel to move along the genome. Percentages and dots show cells with nonzero RNA.</p>
+        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Tracks in a panel share one scale, fitted to the region in view. Drag a panel to move along the genome. Percentages show cells with nonzero RNA; dots mark those cells when they are under 20% of the group.</p>
         <div className="multiome-locus-grid">{selectedLoci.map((item) => (
           <section key={item.gene} className="multiome-panel multiome-locus-panel">
             <header className="multiome-panel-head">
