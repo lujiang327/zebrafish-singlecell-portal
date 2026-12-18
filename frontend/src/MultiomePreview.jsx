@@ -570,7 +570,7 @@ export default function MultiomePreview({ apiBase }) {
         <ExpressionSummary cells={cells} columns={summaryColumns} samples={samples} groups={groups} groupLabel={groupLabel} />
       </>
       : view === "coverage" ? atac?.coverage?.source === "ATAC fragment ends" && atac.loci?.length
-        ? <LocusBrowser loci={atac.loci} coverage={atac.coverage} expressionByGene={atac.locusExpression} cells={data.cells} genes={data.features.rna} />
+        ? <LocusBrowser apiBase={apiBase} loci={atac.loci} coverage={atac.coverage} expressionByGene={atac.locusExpression} cells={data.cells} genes={data.features.rna} />
         : <p className="multiome-note">{atac || atacError ? "A verified accessibility track export is required." : "Loading accessibility tracks…"}</p>
       : <div className="multiome-grid">
         <Embedding label={`chromVAR motif activity · ${featureLabel(shownMotif)}`} assay="motif" values={motifValues.values}

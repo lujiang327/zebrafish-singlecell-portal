@@ -9,6 +9,8 @@ const TRACK_ORDER = Object.keys(TRACK_COLORS);
 const SELECTED_LOCI = ["Hes1", "Neurog2", "Ascl1", "Insm1", "Neurod1", "Atoh7"];
 const SELECTED_LOCUS_GROUPS = ["MG", "Intermediate", "MGPC"];
 
+const DOT_NOTE = "Each dot is one expressing cell, shown when under 20% of a group expresses the gene. Dots line up because low RNA counts are whole numbers.";
+
 const formatBp = (value) => Math.round(value).toLocaleString();
 const formatSpan = (bp) => bp >= 1e6 ? `${(bp / 1e6).toFixed(2)} Mb` : bp >= 1e3 ? `${(bp / 1e3).toFixed(1)} kb` : `${Math.round(bp)} bp`;
 
@@ -17,7 +19,7 @@ export const trackValues = (track) => track.values ?? track.counts.map((count) =
 
 // Genes in the window (wide exports), or the locus gene alone (older exports).
 function windowGenes(locus) {
-  const genes = locus.genes?.length ? locus.genes : [{ name: locus.gene, strand: locus.strand,
+  const genes = locus.genes ?? [{ name: locus.gene, strand: locus.strand,
     start: locus.geneStart, end: locus.geneEnd, exons: locus.exons ?? [] }];
   return [...genes].sort((a, b) => a.start - b.start);
 }
@@ -46,7 +48,11 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
     // One CPM scale shared by all tracks, fitted to the bins in view.
     const firstBin = Math.max(0, Math.floor((viewStart - locus.start) / binSize));
     const lastBin = Math.ceil((viewEnd - locus.start) / binSize);
-    const max = Math.max(0.001, ...tracks.flatMap(({ values }) => values.slice(firstBin, lastBin + 1).filter(Number.isFinite)));
+    // A loop, not Math.max(...bins): the largest genes have more bins than a call can take as arguments.
+    let max = 0.001;
+    for (const { values } of tracks) {
+      for (let bin = firstBin; bin <= lastBin && bin < values.length; bin += 1) if (values[bin] > max) max = values[bin];
+    }
     const geneList = windowGenes(locus);
     // Stack overlapping genes (including room for their labels) into lanes.
     const pad = (viewEnd - viewStart) * 0.06;
@@ -147,8 +153,14 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
       x: intervals.flatMap(([a, b]) => [a, b, null]), y: intervals.flatMap(() => [y, y, null]),
     });
     const peaks = locus.peaks ?? [];
-    traces.push({ type: "scatter", mode: "lines", ...segments(peaks, peakY), xaxis: "x", yaxis: "y",
-      line: { color: "#748794", width: compact ? 6 : 8 }, hoverinfo: "skip", showlegend: false });
+    // Peaks and exons are drawn at least about a pixel wide, so they do not vanish in wide views.
+    const minWidth = (viewEnd - viewStart) / (compact ? 250 : 800);
+    const visibleWidth = ([a, b]) => {
+      const extra = Math.max(0, minWidth - (b - a)) / 2;
+      return [a - extra, b + extra];
+    };
+    traces.push({ type: "scatter", mode: "lines", ...segments(peaks.map(visibleWidth), peakY), xaxis: "x", yaxis: "y",
+      line: { simplify: false, color: "#748794", width: compact ? 6 : 8 }, hoverinfo: "skip", showlegend: false });
     traces.push({ type: "scatter", mode: "markers", xaxis: "x", yaxis: "y",
       x: peaks.map(([a, b]) => (a + b) / 2), y: peaks.map(() => peakY), customdata: peaks,
       marker: { size: 10, opacity: 0 }, hovertemplate: `Called ATAC peak<br>${locus.chromosome}:%{customdata[0]:,d}–%{customdata[1]:,d}<extra></extra>` });
@@ -164,10 +176,10 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
         line: { color, width: 1.5 }, hoverinfo: "skip" });
       const exons = { x: [], y: [] };
       for (const { gene, lane } of group) {
-        for (const [a, b] of gene.exons ?? []) exons.x.push(a, b, null), exons.y.push(laneY(lane), laneY(lane), null);
+        for (const [a, b] of (gene.exons ?? []).map(visibleWidth)) exons.x.push(a, b, null), exons.y.push(laneY(lane), laneY(lane), null);
       }
       traces.push({ type: "scatter", mode: "lines", ...exons, xaxis: "x", yaxis: "y",
-        line: { color, width: compact ? 7 : 9 }, hoverinfo: "skip" });
+        line: { simplify: false, color, width: compact ? 7 : 9 }, hoverinfo: "skip" });
       // Strand arrows on the intron line, spaced for the current view.
       const spacing = (viewEnd - viewStart) / 30;
       const marks = { x: [], y: [], text: [] };
@@ -254,7 +266,26 @@ function CoveragePlot({ locus, range, expression, tracks, binSize, compact = fal
   </>;
 }
 
-export default function LocusBrowser({ loci, coverage, expressionByGene, cells, genes }) {
+async function fetchJson(url, signal) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw Object.assign(new Error(typeof body.detail === "string" ? body.detail : ""), { status: response.status });
+  }
+  return response.json();
+}
+
+// RNA values of one gene grouped by sample and cell type, like the bundled locus expression.
+function groupExpression(values, cells) {
+  const result = {};
+  for (const cell of cells) {
+    if (!cell.celltype) continue;
+    for (const key of ["All samples", cell.sample]) (((result[key] ??= {})[cell.celltype] ??= []).push(values[cell.index] ?? 0));
+  }
+  return result;
+}
+
+export default function LocusBrowser({ apiBase, loci, coverage, expressionByGene, cells, genes }) {
   const initial = loci.find(({ gene }) => gene === "Ascl1") ?? loci[0];
   const [view, setView] = useState("selected");
   const [locus, setLocus] = useState(initial);
@@ -265,6 +296,23 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   const [cellType, setCellType] = useState("");
   const [dragMode, setDragMode] = useState("pan");
   const [reset, setReset] = useState(0);
+  const [loading, setLoading] = useState("");
+  const [suggestions, setSuggestions] = useState(null);
+  const [rnaNote, setRnaNote] = useState("");
+  const [fetchedRna, setFetchedRna] = useState({});
+  const request = useRef(null);
+  const api = `${apiBase}/api/multiome/neurog2`;
+  useEffect(() => () => request.current?.abort(), []);
+  // Gene suggestions for the whole annotation; without the track API the bundled names are offered.
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetchJson(`${api}/loci?q=${encodeURIComponent(query.trim())}`, controller.signal)
+        .then((body) => setSuggestions(body.genes))
+        .catch(() => { if (!controller.signal.aborted) setSuggestions(null); });
+    }, 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [api, query]);
   const selectedLoci = SELECTED_LOCI.map((gene) => loci.find((item) => item.gene === gene)).filter(Boolean);
   // RNA values by sample, gene and cell type. Locus genes without per-cell RNA come grouped by cell type
   // in the embedding's cell order, so they are matched back to cells to recover each cell's sample.
@@ -302,7 +350,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
   function renderTracks(item, compact = false) {
     const tracks = tracksFor(item, compact);
     if (!tracks.length) return <p className="multiome-note">No eligible cells in this group.</p>;
-    const rna = expression[sample]?.[item.gene];
+    const rna = expression[sample]?.[item.gene] ?? fetchedRna[item.gene]?.[sample];
     return <CoveragePlot key={`${item.gene}:${reset}`} locus={item} expression={rna}
       tracks={tracks} binSize={coverage.binSize} compact={compact} dragMode={dragMode}
       range={compact ? undefined : range} />;
@@ -319,30 +367,72 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
     return found;
   }, [loci]);
 
-  function search(event) {
-    event.preventDefault();
-    const term = query.trim().replaceAll(",", "");
-    const interval = /^(chr[^:\s-]+)[:-](\d+)[-:](\d+)$/i.exec(term);
-    const own = loci.find((item) => item.gene.toLowerCase() === term.toLowerCase());
-    const neighbour = !own && neighbours.get(term.toLowerCase());
-    const match = own ?? neighbour?.item ??
-      (interval && loci.find((item) => item.chromosome === interval[1] &&
-        Number(interval[2]) >= item.start && Number(interval[3]) <= item.end &&
-        Number(interval[2]) < Number(interval[3])));
-    if (!match) {
-      setError("This gene or genomic interval is outside the exported windows.");
-      return;
-    }
+  function open(match, nextRange = null) {
     setError("");
+    setRnaNote("");
     setLocus(match);
-    if (interval) setRange([Number(interval[2]), Number(interval[3])]);
-    else if (neighbour) {
-      const span = neighbour.gene.end - neighbour.gene.start;
-      const flank = Math.max(10_000, span * 0.4);
-      setRange([neighbour.gene.start - flank, neighbour.gene.end + flank]);
-    } else setRange(null);
+    setRange(nextRange);
     setReset((value) => value + 1);
     setView("locus");
+  }
+
+  // Genes and intervals inside the bundled windows, used when the track API is unavailable.
+  function openBundled(term, interval) {
+    const neighbour = neighbours.get(term.toLowerCase());
+    if (neighbour) {
+      const { start, end } = neighbour.gene;
+      const flank = Math.max(10_000, (end - start) * 0.4);
+      open(neighbour.item, [start - flank, end + flank]);
+      return true;
+    }
+    const match = interval && loci.find((item) => item.chromosome.toLowerCase() === interval[1].toLowerCase() &&
+      Number(interval[2]) >= item.start && Number(interval[3]) <= item.end && Number(interval[2]) < Number(interval[3]));
+    if (match) open(match, [Number(interval[2]), Number(interval[3])]);
+    return Boolean(match);
+  }
+
+  async function search(event) {
+    event.preventDefault();
+    const term = query.trim().replaceAll(",", "");
+    if (!term) return;
+    request.current?.abort();
+    setLoading("");
+    const own = loci.find((item) => item.gene.toLowerCase() === term.toLowerCase());
+    if (own) {
+      open(own);
+      return;
+    }
+    const interval = /^([^:\s]+)[:-](\d+)[-:](\d+)$/.exec(term);
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setError("");
+    setLoading(term);
+    try {
+      const region = interval ? `${interval[1]}:${interval[2]}-${interval[3]}` : term;
+      const found = await fetchJson(`${api}/locus/${encodeURIComponent(region)}`, signal);
+      let note = "";
+      if (found.isGene && !expression["All samples"]?.[found.gene] && !fetchedRna[found.gene]) {
+        try {
+          const rna = await fetchJson(`${api}/feature/rna/${encodeURIComponent(found.gene)}`, signal);
+          const grouped = groupExpression(rna.values, cells);
+          setFetchedRna((current) => ({ ...current, [found.gene]: grouped }));
+        } catch (failure) {
+          if (signal.aborted) return;
+          note = failure.status === 404 ? `${found.gene} is not in the SCT RNA data, so only its tracks are shown.`
+            : `RNA expression for ${found.gene} could not be loaded.`;
+        }
+      }
+      if (signal.aborted) return;
+      open(found);
+      setRnaNote(note);
+    } catch (failure) {
+      if (signal.aborted) return;
+      if ((failure.status === 404 || failure.status === 422) && failure.message && failure.message !== "Not Found") setError(`${failure.message}.`);
+      else if (!openBundled(term, interval)) setError("Tracks for this gene or interval could not be loaded.");
+    } finally {
+      if (request.current === controller) setLoading("");
+    }
   }
 
   const sampleName = (name) => name === "Control" ? "mScarlet3 (control)" : name.replaceAll("_", "-");
@@ -356,12 +446,12 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         <form className="multiome-locus-search" onSubmit={search}>
           <label className="multiome-search">Gene or genomic interval
             <span className="multiome-search-field"><Search size={15} aria-hidden="true" />
-              <input list="multiome-loci" value={query} placeholder="Ascl1 or chr10:87480000-87500000"
+              <input list="multiome-loci" value={query} placeholder="Any gene or chr10:87480000-87500000"
                 onChange={(event) => setQuery(event.target.value)} /></span>
           </label>
-          <datalist id="multiome-loci">{[...new Set([...loci.map(({ gene }) => gene),
-            ...[...neighbours.values()].map(({ gene }) => gene.name)])].map((name) => <option key={name} value={name} />)}</datalist>
-          <button type="submit" className="multiome-primary">Go</button>
+          <datalist id="multiome-loci">{(suggestions ?? [...new Set([...loci.map(({ gene }) => gene),
+            ...[...neighbours.values()].map(({ gene }) => gene.name)])]).map((name) => <option key={name} value={name} />)}</datalist>
+          <button type="submit" className="multiome-primary" disabled={Boolean(loading)}>{loading ? "Loading…" : "Go"}</button>
         </form>
         <label>Sample<select value={sample} onChange={(event) => setSample(event.target.value)}>
           {coverage.samples.map((name) => <option key={name} value={name}>{sampleName(name)}</option>)}
@@ -389,7 +479,7 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
         </details>
       </div>
       {view === "selected" ? <>
-        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Tracks in a panel share one scale, fitted to the region in view. Drag a panel to move along the genome. Percentages show cells with nonzero RNA; dots mark those cells when they are under 20% of the group.</p>
+        <p className="multiome-note">ATAC coverage (CPM) and SCT RNA expression for the selected sample. Tracks in a panel share one scale, fitted to the region in view. Drag a panel to move along the genome. Percentages show cells with nonzero RNA. {DOT_NOTE}</p>
         <div className="multiome-locus-grid">{selectedLoci.map((item) => (
           <section key={item.gene} className="multiome-panel multiome-locus-panel">
             <header className="multiome-panel-head">
@@ -402,8 +492,10 @@ export default function LocusBrowser({ loci, coverage, expressionByGene, cells, 
       </> : <section className="multiome-panel">
         <header className="multiome-panel-head">
           <h2>{locus.gene}</h2>
-          <span className="multiome-panel-status">Cell-type pseudobulk coverage (CPM) · exported window {locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()} · SCT RNA percentages show cells with nonzero expression</span>
+          <span className="multiome-panel-status">Cell-type pseudobulk coverage (CPM) · exported window {locus.chromosome}:{locus.start.toLocaleString()}–{locus.end.toLocaleString()}{locus.isGene !== false && !rnaNote && " · SCT RNA percentages show cells with nonzero expression"}</span>
         </header>
+        {rnaNote ? <p className="multiome-note">{rnaNote}</p>
+          : locus.isGene !== false && <p className="multiome-note">{DOT_NOTE}</p>}
         {!locus.links?.length && <p className="multiome-note">No peak–gene links in this locus export.</p>}
         {renderTracks(locus)}
       </section>}

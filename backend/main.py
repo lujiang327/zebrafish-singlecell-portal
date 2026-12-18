@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -37,6 +38,7 @@ MULTIOME_EXPORTS = {
     "atac": "neurog2-atac-review.json",
 }
 MULTIOME_FEATURES_NAME = "neurog2-features.h5"
+MULTIOME_TRACKS_NAME = "neurog2-tracks.h5"
 
 cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
 allow_all_origins = cors_origins == ["*"]
@@ -302,6 +304,107 @@ def neurog2_multiome_feature(kind: str, feature_id: str) -> dict[str, Any]:
     if entry["digits"] == 0:
         values = values.astype(int)
     return {"kind": kind, "id": entry["ids"][index], "name": entry["names"][index], "values": values.tolist()}
+
+
+LOCUS_FLANK = 250_000  # exported window on either side of the requested gene or interval
+LOCUS_VIEW_FLANK = 12_000  # default view on either side of a gene
+LOCUS_MAX_INTERVAL = 2_000_000
+LOCUS_INTERVAL = re.compile(r"([^:\s]+):(\d+)-(\d+)")
+
+
+@lru_cache(maxsize=1)
+def _multiome_tracks() -> dict[str, Any]:
+    """Open the genome-wide coverage HDF5 once and index its genes."""
+    import h5py
+
+    path = Path(os.getenv("MULTIOME_TRACKS_PATH", MULTIOME_DIR / MULTIOME_TRACKS_NAME))
+    if not path.is_file():
+        raise HTTPException(status_code=503, detail="Multiome track data is not ready")
+    handle = h5py.File(path, "r")
+    genes = {name: handle["genes"][name].asstr()[()] for name in ("name", "type", "chr", "strand")}
+    genes |= {name: handle["genes"][name][()] for name in ("start", "end", "exon_indptr", "exons")}
+    lookup: dict[str, int] = {}
+    for index, name in enumerate(genes["name"]):
+        lookup.setdefault(name.lower(), index)
+    tracks = []
+    labels = [name.split("|") for name in handle["groups"].asstr()[()]]
+    cells, totals = handle["group_cells"][()], handle["group_total_ends"][()]
+    samples = list(dict.fromkeys(sample for _, sample in labels))
+    for cell_type in dict.fromkeys(name for name, _ in labels):
+        for sample in ["All samples", *samples]:
+            rows = [k for k, label in enumerate(labels) if label[0] == cell_type and sample in ("All samples", label[1])]
+            if rows:
+                tracks.append({"rows": rows, "name": cell_type, "sample": sample,
+                               "cells": int(cells[rows].sum()), "totalEnds": int(totals[rows].sum())})
+    return {"handle": handle, "bin_size": int(handle.attrs["bin_size"]), "genes": genes, "lookup": lookup,
+            "contigs": {name.lower(): name for name in handle["contigs"]}, "tracks": tracks}
+
+
+def _rank_names(names: list[str], query: str, limit: int) -> list[str]:
+    """Exact matches, then prefix matches, then substring matches; shorter names first."""
+    ranked = sorted((0 if name.lower() == query else 1 if name.lower().startswith(query) else 2, len(name), name.lower(), name)
+                    for name in names if query in name.lower())
+    return [name for *_, name in ranked[:limit]]
+
+
+@app.get("/api/multiome/neurog2/loci")
+def neurog2_multiome_loci(q: str = "", limit: int = Query(20, ge=1, le=100)) -> dict[str, Any]:
+    """Search the reference genes that have accessibility tracks."""
+    _require_multiome_public()
+    names = list({name: None for name in _multiome_tracks()["genes"]["name"]})
+    return {"total": len(names), "genes": _rank_names(names, q.strip().lower(), limit)}
+
+
+@app.get("/api/multiome/neurog2/locus/{region}")
+def neurog2_multiome_locus(region: str) -> dict[str, Any]:
+    """Return coverage, genes and peaks around one gene symbol or a chr:start-end interval (1-based, inclusive)."""
+    _require_multiome_public()
+    data = _multiome_tracks()
+    genes, bin_size = data["genes"], data["bin_size"]
+    region = region.strip()
+    index = data["lookup"].get(region.lower())
+    interval = LOCUS_INTERVAL.fullmatch(region.replace(",", ""))
+    if index is not None:
+        contig = genes["chr"][index]
+        start, end = int(genes["start"][index]), int(genes["end"][index])
+    elif interval:
+        contig = data["contigs"].get(interval[1].lower())
+        start, end = int(interval[2]), int(interval[3])
+        if contig is None:
+            raise HTTPException(status_code=404, detail=f"{interval[1]} is not in the reference genome")
+        if start < 1 or start >= end or end > int(data["handle"]["contigs"][contig].attrs["length"]):
+            raise HTTPException(status_code=422, detail=f"{region} is not a valid interval on {contig}")
+        if end - start > LOCUS_MAX_INTERVAL:
+            raise HTTPException(status_code=422, detail="Choose an interval of 2 Mb or less")
+    else:
+        raise HTTPException(status_code=404, detail=f"{region} is not a gene in the reference annotation")
+
+    group = data["handle"]["contigs"][contig]
+    length = int(group.attrs["length"])
+    first = max(0, start - 1 - LOCUS_FLANK) // bin_size
+    last = (min(length, end + LOCUS_FLANK) - 1) // bin_size
+    window_start, window_end = first * bin_size + 1, min(length, (last + 1) * bin_size)
+    counts = group["counts"][first:last + 1].astype(np.int64)
+    peaks = group["peaks"][()]
+    peaks = peaks[(peaks[:, 1] >= window_start) & (peaks[:, 0] <= window_end)]
+    inside = np.flatnonzero((genes["chr"] == contig) & (genes["end"] >= window_start) & (genes["start"] <= window_end))
+
+    def gene(k: int) -> dict[str, Any]:
+        exons = genes["exons"][genes["exon_indptr"][k]:genes["exon_indptr"][k + 1]]
+        return {"name": genes["name"][k], "type": genes["type"][k], "strand": genes["strand"][k],
+                "start": int(genes["start"][k]), "end": int(genes["end"][k]), "exons": exons.tolist()}
+
+    flank = LOCUS_VIEW_FLANK if index is not None else 0
+    return {
+        "gene": genes["name"][index] if index is not None else f"{contig}:{start}-{end}",
+        "isGene": index is not None,
+        "chromosome": contig, "start": window_start, "end": window_end,
+        "view": [max(window_start, start - flank), min(window_end, end + flank)],
+        "geneStart": start, "geneEnd": end,
+        "genes": [gene(int(k)) for k in inside], "peaks": peaks.tolist(),
+        "tracks": [{**{key: value for key, value in track.items() if key != "rows"},
+                    "counts": counts[:, track["rows"]].sum(axis=1).tolist()} for track in data["tracks"]],
+    }
 
 
 @app.get("/api/multiome/neurog2/{export}")
