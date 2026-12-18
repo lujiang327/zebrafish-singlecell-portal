@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import Plotly from "plotly.js-dist-min";
 import { ArrowLeft, ArrowRight, Download, Dna, Eye, EyeOff, Loader2, RefreshCcw, Search } from "lucide-react";
 import MultiomePreview from "./MultiomePreview";
+import { ExpressionFigure, FigureDownloads, useExpressionFigure } from "./ExpressionFigure";
+import { savePng } from "./figureSvg";
 import "./styles.css";
 
 const API_BASE =
@@ -296,30 +298,6 @@ function clusterLabelAnnotations(clusterLabels, datasetId, clusterColumn) {
   }));
 }
 
-function dotSizeFromPercent(value, maxSize = 8, referencePercent = 100) {
-  const normalized = referencePercent > 0 ? Math.min(1, Math.max(0, value / referencePercent)) : 0;
-  return normalized > 0 ? Math.max(1.6, Math.sqrt(normalized) * maxSize) : 1.2;
-}
-
-function dotSizeLegendValues(maxPercent) {
-  if (maxPercent <= 0) return [0];
-  const precision = maxPercent < 1 ? 2 : maxPercent < 10 ? 1 : 0;
-  return [...new Set([0.2, 0.4, 0.6, 0.8, 1].map((fraction) => Number((maxPercent * fraction).toFixed(precision))))]
-    .filter((value) => value > 0);
-}
-
-function dotPlotMaxSize(geneCount, groupCount) {
-  const geneSpace = geneCount <= 2 ? 13 : geneCount <= 5 ? 11 : geneCount <= 12 ? 8 : 6;
-  const groupSpace = groupCount <= 25 ? 12 : groupCount <= 60 ? 10 : groupCount <= 100 ? 8 : 6;
-  return Math.max(2.4, Math.min(geneSpace, groupSpace));
-}
-
-function dotPlotHeight(groupCount) {
-  return Math.max(720, Math.min(2800, groupCount * 16 + 260));
-}
-
-const DOT_PLOT_GENE_SPACING = 64;
-
 function datasetsForStudy(datasets, studyConfig) {
   const allowed = new Set(studyConfig.datasetIds ?? []);
   return allowed.size ? datasets.filter((dataset) => allowed.has(dataset.id)) : datasets;
@@ -327,7 +305,6 @@ function datasetsForStudy(datasets, studyConfig) {
 
 function StudyExplorer({ studyConfig = STUDIES[0] }) {
   const plotRef = useRef(null);
-  const dotplotRef = useRef(null);
   const violinRef = useRef(null);
   const heatmapRef = useRef(null);
   const [study, setStudy] = useState(null);
@@ -550,10 +527,8 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
   const visibleCellCount = metrics?.visible_cells ?? cells.length;
   const expressionLabel = study?.expression_label ?? "Log1p-normalized expression";
   const meanExpressionLabel = `Mean ${expressionLabel.charAt(0).toLowerCase()}${expressionLabel.slice(1)}`;
-  const relativeMeanExpressionLabel = `Relative ${meanExpressionLabel.charAt(0).toLowerCase()}${meanExpressionLabel.slice(1)}`;
   const expressionDescription = study?.expression_description ?? "Library-size normalized, then transformed with natural log1p.";
   const meanExpressionColorbarTitle = meanExpressionLabel.replace(/ expression$/i, "<br>expression");
-  const relativeMeanExpressionColorbarTitle = relativeMeanExpressionLabel.replace(/ log1p-normalized expression$/i, "<br>log1p-normalized<br>expression");
   const annotationFilterItems = filterOptions.map((item) => ({ ...item, value: String(item.value) }));
   const colorLabels = useMemo(
     () => (annotationFilterItems.length ? annotationFilterItems.map((item) => item.value) : cells.map((cell) => (colorBy ? cell[colorBy] || "Unannotated" : "Cells"))),
@@ -722,138 +697,29 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
     Plotly.react(plotRef.current, plotData, layout, config);
   }, [cells.length, plotData, showClusterLabels, clusterLabels, datasetId, clusterColumn]);
 
-  useEffect(() => {
-    if (!dotplotRef.current) return;
-    if (!matrixResult) {
-      Plotly.purge(dotplotRef.current);
-      return;
-    }
-
-    const rows = matrixResult.rows ?? [];
-    const groups = orderedGroups(matrixResult.groups, datasetId, clusterColumn);
-    const geneIndex = new Map(matrixResult.genes.map((gene, index) => [gene, index]));
-    const geneCount = Math.max(matrixResult.genes.length, 1);
-    const groupCount = Math.max(groups.length, 1);
-    const maxDotSize = dotPlotMaxSize(geneCount, groupCount);
-    const maxPctExpressing = Math.max(0, ...rows.map((row) => row.pct_expressing));
-    const sizeLegendValues = dotSizeLegendValues(maxPctExpressing);
-    const plotHeight = dotPlotHeight(groupCount);
-    const rowTickFontSize = groupCount > 100 ? 9 : groupCount > 70 ? 10 : 11;
-    const plotMargins = { l: groupCount > 70 ? 72 : 86, r: 160, t: 18, b: 118 };
-    const containerWidth = Math.max(dotplotRef.current.clientWidth, 760);
-    const plotWidth = Math.max(containerWidth, plotMargins.l + plotMargins.r + geneCount * DOT_PLOT_GENE_SPACING);
-    const visibleGeneSlots = (plotWidth - plotMargins.l - plotMargins.r) / DOT_PLOT_GENE_SPACING;
-    const geneCenter = (geneCount - 1) / 2;
-    const xRange = [geneCenter - visibleGeneSlots / 2, geneCenter + visibleGeneSlots / 2];
-    const meanValues = rows.map((row) => row.mean_expression);
-    const minMean = Math.min(...meanValues);
-    const maxMean = percentile(meanValues, colorCeilingPercentile, Math.max(...meanValues));
-    const expressionScale = rows.map((row) => (
-      maxMean > minMean ? Math.min(1, Math.max(0, (row.mean_expression - minMean) / (maxMean - minMean))) : 0
-    ));
-    const data = [
-      {
-        type: "scatter",
-        mode: "markers",
-        showlegend: false,
-        x: rows.map((row) => geneIndex.get(row.gene) ?? 0),
-        y: rows.map((row) => row.group),
-        text: rows.map(
-          (row, index) =>
-            `${row.gene}<br>${displayColumnName(clusterColumn)}: ${displayGroupValue(row.group, datasetId, clusterColumn)}<br>${meanExpressionLabel}: ${row.mean_expression.toFixed(3)}<br>Relative color value: ${expressionScale[index].toFixed(3)}<br>Fraction expressing: ${row.pct_expressing.toFixed(1)}%<br>Cells: ${row.count.toLocaleString()}`,
-        ),
-        hoverinfo: "text",
-        marker: {
-          color: expressionScale,
-          colorscale: EXPRESSION_COLORSCALE,
-          cmin: 0,
-          cmax: 1,
-          showscale: true,
-          colorbar: { title: relativeMeanExpressionColorbarTitle, thickness: 12, len: 0.34, y: 0.79, yanchor: "middle", x: 1.015 },
-          size: rows.map((row) => dotSizeFromPercent(row.pct_expressing, maxDotSize, maxPctExpressing)),
-          sizemode: "diameter",
-          opacity: 0.95,
-          line: { color: "#9ca3af", width: 0.5 },
-        },
-      },
-      ...sizeLegendValues.map((value) => ({
-        type: "scatter",
-        mode: "markers",
-        name: `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}%`,
-        x: [null],
-        y: [null],
-        hoverinfo: "skip",
-        showlegend: true,
-        marker: {
-          size: dotSizeFromPercent(value, maxDotSize, maxPctExpressing),
-          color: "#6b7280",
-          line: { color: "#475569", width: 0.5 },
-        },
-      })),
-    ];
-
-    Plotly.react(
-      dotplotRef.current,
-      data,
-      {
-        autosize: false,
-        width: plotWidth,
-        height: plotHeight,
-        margin: plotMargins,
-        paper_bgcolor: "#ffffff",
-        plot_bgcolor: "#ffffff",
-        showlegend: true,
-        legend: {
-          title: { text: "Fraction of cells<br>(relative size)", font: { size: 11, color: "#334155" } },
-          x: 1.015,
-          y: 0.56,
-          xanchor: "left",
-          yanchor: "top",
-          traceorder: "normal",
-          itemsizing: "trace",
-          font: { size: 10, color: "#475569" },
-          bgcolor: "rgba(255, 255, 255, 0.9)",
-          borderwidth: 0,
-        },
-        xaxis: {
-          title: "",
-          type: "linear",
-          range: xRange,
-          tickmode: "array",
-          tickvals: matrixResult.genes.map((_, index) => index),
-          ticktext: matrixResult.genes,
-          automargin: true,
-          tickangle: -90,
-          tickfont: { size: 11 },
-          showgrid: false,
-          zeroline: false,
-          showline: true,
-          mirror: true,
-          linecolor: "#475569",
-          linewidth: 1,
-        },
-        yaxis: {
-          title: "",
-          type: "category",
-          categoryorder: "array",
-          categoryarray: groups,
-          autorange: "reversed",
-          automargin: true,
-          tickmode: "array",
-          tickvals: groups,
-          ticktext: groups.map((group) => displayGroupValue(group, datasetId, clusterColumn)),
-          tickfont: { size: rowTickFontSize },
-          showgrid: false,
-          zeroline: false,
-          showline: true,
-          mirror: true,
-          linecolor: "#475569",
-          linewidth: 1,
-        },
-      },
-      { responsive: false, displaylogo: false, toImageButtonOptions: { filename: "gene-dot-plot", scale: 2 } },
-    );
-  }, [activeTab, colorCeilingPercentile, matrixResult, clusterColumn, datasetId, meanExpressionLabel, relativeMeanExpressionColorbarTitle]);
+  const dotplotRows = useMemo(() => {
+    if (!matrixResult) return [];
+    const found = new Map(matrixResult.rows.map((row) => [JSON.stringify([row.group, row.gene]), row]));
+    const genes = [...new Set(matrixResult.genes)];
+    return orderedGroups(matrixResult.groups, datasetId, clusterColumn).map((group) => {
+      const values = genes.map((gene) => found.get(JSON.stringify([group, gene])));
+      return {
+        group: displayGroupValue(group, datasetId, clusterColumn),
+        count: values[0]?.count ?? 0,
+        values: values.map((row, index) => ({ gene: genes[index], mean: row?.mean_expression ?? 0, pct: row?.pct_expressing ?? 0 })),
+      };
+    });
+  }, [matrixResult, datasetId, clusterColumn]);
+  // Nearest-rank percentile, so a figure with few values is only capped when the ceiling really excludes one.
+  const dotplotColorMax = useMemo(() => {
+    const means = dotplotRows.flatMap(({ values }) => values.map(({ mean }) => mean)).filter((mean) => mean > 0).sort((a, b) => a - b);
+    return means[Math.ceil(means.length * colorCeilingPercentile / 100) - 1];
+  }, [dotplotRows, colorCeilingPercentile]);
+  const dotplotFigure = useExpressionFigure({
+    rows: dotplotRows, kind: "dot", title: `Gene expression by ${displayColumnName(clusterColumn).toLowerCase()}`,
+    colorTitle: meanExpressionColorbarTitle.split("<br>"), colorMax: dotplotColorMax,
+  });
+  const dotplotFilename = `${datasetId}-dotplot`;
 
   useEffect(() => {
     if (!violinRef.current) return;
@@ -1020,7 +886,6 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
     const node = plotRef.current;
     return () => {
       if (node) Plotly.purge(node);
-      if (dotplotRef.current) Plotly.purge(dotplotRef.current);
       if (violinRef.current) Plotly.purge(violinRef.current);
       if (heatmapRef.current) Plotly.purge(heatmapRef.current);
     };
@@ -1079,13 +944,16 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
   }
 
   function activePlotNode() {
-    if (activeTab === "dotplot") return dotplotRef.current;
     if (activeTab === "violin") return violinRef.current;
     if (activeTab === "heatmap") return heatmapRef.current;
     return plotRef.current;
   }
 
   function downloadActivePlot() {
+    if (activeTab === "dotplot") {
+      if (dotplotFigure) savePng(dotplotFigure, `${dotplotFilename}.png`).catch(() => setError("The PNG could not be created."));
+      return;
+    }
     const node = activePlotNode();
     if (!node) return;
     const filename = activeTab === "scatter" ? (geneResult ? `${geneResult.gene}-umap` : "umap") : activeTab;
@@ -1390,11 +1258,14 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
           <div className="plot-toolbar compact">
             <div>
               <strong>{matrixResult ? "Gene dot plot" : "Dot plot"}</strong>
-              <span>{relativeMeanExpressionLabel} across {displayColumnName(clusterColumn)}; size is fraction expressing</span>
+              <span>{meanExpressionLabel} across {displayColumnName(clusterColumn)}; dot area is the percentage of cells expressing</span>
             </div>
+            <FigureDownloads figure={dotplotFigure} filename={dotplotFilename}
+              table={{ rows: dotplotRows, groupLabel: displayColumnName(clusterColumn), valueLabel: meanExpressionLabel }} />
           </div>
-          <div ref={dotplotRef} className="dotplot">
-            {!matrixResult && <span className="empty-state">Search one or more genes to show the dot plot.</span>}
+          <div className={dotplotFigure ? "dotplot dotplot-figure" : "dotplot"}>
+            {dotplotFigure ? <ExpressionFigure figure={dotplotFigure} rows={dotplotRows} meanLabel={meanExpressionLabel} />
+              : <span className="empty-state">Search one or more genes to show the dot plot.</span>}
           </div>
         </div>
         <div className={activeTab === "violin" ? "dotplot-panel" : "dotplot-panel hidden-panel"}>
@@ -1437,7 +1308,7 @@ function StudyExplorer({ studyConfig = STUDIES[0] }) {
                 <strong>{matrixResult.groups.length}</strong>
                 <span>{displayColumnName(clusterColumn)}</span>
               </div>
-              <p>Dot color shows {relativeMeanExpressionLabel.toLowerCase()} across the selected result; hover text reports the actual group mean. Dot size shows the fraction of cells expressing each gene, scaled to the largest fraction in the selected results. {expressionDescription}</p>
+              <p>Dot color shows {meanExpressionLabel.charAt(0).toLowerCase()}{meanExpressionLabel.slice(1)}, capped at the color ceiling; hover a dot for exact values. Dot area shows the percentage of cells expressing each gene, on a scale that adapts to the selected genes. {expressionDescription}</p>
               <div className="legend-gene-list">
                 {matrixResult.genes.map((gene) => (
                   <span key={gene}>{gene}</span>

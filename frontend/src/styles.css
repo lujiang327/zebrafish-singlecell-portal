@@ -748,6 +748,20 @@ select {
   background: #ffffff;
 }
 
+.dotplot.dotplot-figure {
+  height: auto;
+  min-height: 0;
+  padding: 10px 14px;
+}
+
+.plot-toolbar:has(.figure-downloads) {
+  flex-wrap: wrap;
+}
+
+.plot-toolbar:has(.figure-downloads) > div:first-child {
+  flex: 1 1 260px;
+}
+
 .dotplot-panel {
   display: grid;
   grid-template-rows: auto minmax(620px, 1fr);
@@ -763,6 +777,12 @@ select {
   border-radius: 8px;
   overflow: auto;
   background: #ffffff;
+}
+
+/* The figure sets its own height instead of filling the panel. */
+.dotplot-panel:has(.dotplot-figure) {
+  grid-template-rows: auto auto;
+  align-content: start;
 }
 
 .hidden-panel {
@@ -975,6 +995,7 @@ select {
   .dotplot-panel {
     grid-template-rows: auto 420px;
   }
+
 
   .legend-panel {
     padding: 0 18px 18px;
@@ -1328,12 +1349,61 @@ select {
   border-radius: 999px;
 }
 
-.multiome-summary {
-  overflow-x: auto;
+.figure-downloads {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.multiome-summary > div:last-child {
-  min-width: 500px;
+.figure-downloads button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  border: 1px solid #ccd6e1;
+  border-radius: 7px;
+  padding: 0 10px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.figure-downloads button:hover {
+  background: #f1f5f9;
+}
+
+/* The manuscript figure, shown larger than its printed size. */
+.expression-figure {
+  position: relative;
+  overflow-x: auto;
+  padding: 8px 0;
+}
+
+.expression-figure > div:first-child {
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.expression-figure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.expression-figure-tip {
+  position: absolute;
+  z-index: 2;
+  width: max-content;
+  border-radius: 6px;
+  padding: 6px 9px;
+  background: #172033;
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
 }
 
 /* Accessibility tracks. */

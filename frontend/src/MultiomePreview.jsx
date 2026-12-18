@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { PLOT_LOOK, plotPurge, plotReact } from "./plotlySafe";
 import { ArrowLeft, AudioLines, Dna, Fingerprint, LayoutGrid, Search } from "lucide-react";
 import LocusBrowser from "./MultiomeLocus";
+import { ExpressionFigure, FigureDownloads, useExpressionFigure } from "./ExpressionFigure";
 
 const SAMPLE_COLORS = ["#006bac", "#e68a00", "#248560", "#a3508c"];
 const CLUSTER_COLORS = ["#006bac", "#43a5a1", "#a3508c", "#e68a00", "#c42342", "#687885", "#7967b3"];
@@ -256,65 +257,19 @@ function MotifDistribution({ cells, values, samples, groups, groupLabel }) {
 }
 
 function ExpressionSummary({ cells, columns, samples, groups, groupLabel }) {
-  const genes = columns.map(({ gene }) => gene);
   const [kind, setKind] = useState("dot");
-  const nodeRef = useRef(null);
-
-  useEffect(() => {
-    const node = nodeRef.current;
-    return () => plotPurge(node);
-  }, []);
-
-  useEffect(() => {
-    const node = nodeRef.current;
-    if (!cells.length) {
-      plotPurge(node);
-      return;
-    }
-    const populations = groups.flatMap((group) => samples.flatMap((sample) => {
-      const members = cells.filter((cell) => cell.group === group && cell.sample === sample);
-      if (!members.length) return [];
-      const values = columns.map(({ gene, value }) => {
-        const sum = members.reduce((total, cell) => total + value(cell), 0);
-        const detected = members.filter((cell) => value(cell) > 0).length;
-        return { gene, mean: sum / members.length, pct: 100 * detected / members.length };
-      });
-      return [{ label: `${group} / ${sampleLabel(sample)}`, count: members.length, values }];
-    }));
-    const labels = populations.map((population) => population.label);
-    const points = populations.flatMap(({ label, count, values }) =>
-      values.map((value) => ({ ...value, label, count })));
-    const max = Math.max(0.001, ...points.map((point) => point.mean));
-    const colorbar = { title: { text: "Mean SCT", side: "top" }, thickness: 10, len: 0.6, outlinewidth: 0 };
-    const hover = ({ mean, pct }, count) =>
-      `Mean SCT: ${mean.toFixed(3)}<br>Detected: ${pct.toFixed(1)}%<br>Cells: ${count}`;
-    const trace = kind === "heatmap" ? {
-      type: "heatmap", x: genes, y: labels,
-      z: populations.map(({ values }) => values.map(({ mean }) => mean)),
-      text: populations.map(({ values, count }) => values.map((value) => hover(value, count))),
-      zmin: 0, zmax: max, colorscale: RNA_COLORS, colorbar, xgap: 1, ygap: 1,
-      hovertemplate: "%{x}<br>%{y}<br>%{text}<extra></extra>",
-    } : {
-      type: "scatter", mode: "markers",
-      x: points.map(({ gene }) => gene), y: points.map(({ label }) => label),
-      text: points.map((point) => hover(point, point.count)),
-      hovertemplate: "%{x}<br>%{y}<br>%{text}<extra></extra>",
-      marker: {
-        color: points.map(({ mean }) => mean),
-        size: points.map(({ pct }) => pct ? 16 * Math.sqrt(pct / 100) : 0),
-        cmin: 0, cmax: max, colorscale: RNA_COLORS, colorbar, showscale: true,
-        line: { color: "#94a3b8", width: 0.5 },
-      },
-    };
-    plotReact(node, [trace], {
-      ...PLOT_LOOK,
-      height: Math.max(320, labels.length * 23 + 90),
-      margin: { l: 10, r: 28, t: 12, b: 55 },
-      xaxis: { ...AXIS, type: "category", categoryorder: "array", categoryarray: genes, showgrid: kind === "dot", gridcolor: "#f1f5f9" },
-      yaxis: { ...AXIS, type: "category", categoryorder: "array", categoryarray: labels,
-        autorange: "reversed", automargin: true, showgrid: kind === "dot", gridcolor: "#f1f5f9" },
-    }, { responsive: true, displaylogo: false, toImageButtonOptions: { filename: `neurog2-multiome-${kind}` } });
-  }, [cells, columns, groups, kind, samples]);
+  const rows = React.useMemo(() => groups.flatMap((group) => samples.flatMap((sample) => {
+    const members = cells.filter((cell) => cell.group === group && cell.sample === sample);
+    if (!members.length) return [];
+    const values = columns.map(({ gene, value }) => {
+      const sum = members.reduce((total, cell) => total + value(cell), 0);
+      const detected = members.filter((cell) => value(cell) > 0).length;
+      return { gene, mean: sum / members.length, pct: 100 * detected / members.length };
+    });
+    return [{ group, sample: sample === "Control" ? "mScarlet3 (control)" : sample.replaceAll("_", "-"), count: members.length, values }];
+  })), [cells, columns, groups, samples]);
+  const figure = useExpressionFigure({ rows, kind, colorTitle: ["Mean SCT expression"],
+    title: `RNA expression by ${groupLabel.toLowerCase()} and sample` });
 
   return (
     <section className="multiome-panel multiome-summary">
@@ -324,10 +279,12 @@ function ExpressionSummary({ cells, columns, samples, groups, groupLabel }) {
           <button type="button" aria-pressed={kind === "dot"} onClick={() => setKind("dot")}>Dot plot</button>
           <button type="button" aria-pressed={kind === "heatmap"} onClick={() => setKind("heatmap")}>Heatmap</button>
         </div>
+        <FigureDownloads figure={figure} table={{ rows, groupLabel, valueLabel: "Mean SCT expression" }}
+          filename={`neurog2-multiome-rna-${kind === "dot" ? "dotplot" : "heatmap"}`} />
       </header>
-      <p className="multiome-note">Color: mean SCT expression across visible cells.{kind === "dot" && " Dot area: percentage of cells with expression above zero."}</p>
+      <p className="multiome-note">Color: mean SCT expression across visible cells.{kind === "dot" && " Dot area: percentage of cells with expression above zero."} Downloads include the current filters and any searched gene.</p>
       {!cells.length && <p className="multiome-note">No cells match the selected filters.</p>}
-      <div ref={nodeRef} aria-label={kind === "dot" ? "RNA expression dot plot" : "RNA expression heatmap"} />
+      {figure && <ExpressionFigure figure={figure} rows={rows} meanLabel="Mean SCT" />}
     </section>
   );
 }
