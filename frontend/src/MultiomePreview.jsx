@@ -64,7 +64,9 @@ function FeatureSearch({ apiBase, kind, label, chosen, onChoose, onError, bundle
   const [apiReady, setApiReady] = useState(true);
   useEffect(() => { if (chosen) setQuery(featureLabel(chosen)); }, [chosen?.id, chosen?.name]);
 
-  async function search(term, limit = 20) {
+  async function search(text, limit = 20) {
+    // A chosen motif is shown as "NAME (ID)"; the API matches a name or an ID, so look it up by ID.
+    const term = /\s\(([^()\s]+)\)$/.exec(text.trim())?.[1] ?? text;
     if (!apiReady) {
       const lower = term.toLowerCase();
       return bundled.filter((option) => featureLabel(option).toLowerCase().includes(lower));
@@ -103,6 +105,10 @@ function FeatureSearch({ apiBase, kind, label, chosen, onChoose, onError, bundle
 
   async function choose(term = query) {
     if (!term.trim()) return;
+    if (chosen && term.trim() === featureLabel(chosen)) {
+      onError("");
+      return;
+    }
     const found = exact(term, options) ?? exact(term, await search(term.trim(), 50));
     if (found) {
       onError("");
